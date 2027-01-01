@@ -1,0 +1,50 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # macOS is required: this is an Xcode project and the toolchain that comes
+    # with it (clang, the iOS SDK, actool) is what builds the app.
+    # CODE_SIGNING_ALLOWED=NO, so no certificate or profile is needed: the IPA
+    # ships unsigned and AltStore / TrollStore / Sideloadly sign it on install.
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show the toolchain
+        run: |
+          xcodebuild -version || true
+          xcrun --sdk iphoneos --show-sdk-version || true
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+
+      - name: Select the newest Xcode on the runner
+        run: |
+          newest="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
+          xcodebuild -version
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Static tests that need no toolchain
+        run: |
+          python3 tests/plugin-bundle/test_plugin_bundle.py
+          python3 tests/snowflakes/test_snowflakes.py
+
+      - name: Build
+        run: bash scripts/build_portable.sh
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cyanide-ipa
+          path: build/*.ipa
+          if-no-files-found: error
+          retention-days: 14
