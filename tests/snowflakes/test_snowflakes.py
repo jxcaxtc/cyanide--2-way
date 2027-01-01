@@ -80,12 +80,17 @@ class SnowflakesTests(unittest.TestCase):
         # flake drew black whatever colours were configured. The flake layer gets
         # the colour as its background and the glyph as its mask instead.
         self.assertNotIn("imageWithTintColor", self.source.split("snow_flake_image")[1])
-        self.assertIn('snow_set_object(flake, "setBackgroundColor:", color)', self.source)
-        self.assertIn('snow_set_object(flake, "setBackgroundColor:", color)', self.source)
         self.assertIn('snow_set_object(mask, "setContents:", glyph)', self.source)
         self.assertIn('snow_set_object(face, "setMask:", mask)', self.source)
-        # A missing glyph must not cost the snow: round coloured dots are drawn.
+        # A missing glyph must not cost the snow: the halo still falls.
         self.assertIn('if (glyph) {', self.source)
+        self.assertIn('snow_set_object(glow, "setBackgroundColor:", cgColor)', self.source)
+
+    def test_layer_colours_are_cgcolors(self):
+        # -backgroundColor is a CGColorRef: a UIColor there paints nothing, which
+        # is how 50 flakes could be placed with no pixel on screen.
+        self.assertIn('r_msg2_main(color, "CGColor", 0, 0, 0, 0)', self.source)
+        self.assertNotIn('"setBackgroundColor:", color)', self.source)
 
     def test_the_flakes_hang_off_the_named_container(self):
         # One named container per window is what Stop and "is it running" find, so

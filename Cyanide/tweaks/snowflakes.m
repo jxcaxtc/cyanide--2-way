@@ -279,6 +279,14 @@ static int snow_place_flakes(uint64_t windowLayer, long density, uint64_t glyph,
         log_user("[SNOW] The colour %s could not be built.\n", colorHex ? colorHex : "(none)");
         return 0;
     }
+    // -backgroundColor is a CGColorRef, not a UIColor: handing CALayer a UIColor
+    // keeps the layers alive but paints nothing, which is how 50 flakes could be
+    // placed and not one pixel show up.
+    const uint64_t cgColor = r_msg2_main(color, "CGColor", 0, 0, 0, 0);
+    if (!cgColor) {
+        log_user("[SNOW] The colour %s has no CGColor.\n", colorHex ? colorHex : "(none)");
+        return 0;
+    }
 
     double points = SNOW_FLAKE_POINTS * (sizePercent / 100.0);
     if (points < 4) points = 4;
@@ -328,18 +336,28 @@ static int snow_place_flakes(uint64_t windowLayer, long density, uint64_t glyph,
         if (!r_is_objc_ptr(flake)) break;
         snow_set_rect(flake, "setBounds:", 0, 0, points, points);
         snow_set_point(flake, "setPosition:", x, startY);
-        snow_set_object(flake, "setBackgroundColor:", color);
         snow_set_float(flake, "setOpacity:", flakeOpacity);
-        // The dot is round whatever the glyph does; the glyph goes on top of it.
-        snow_set_double(flake, "setCornerRadius:", points * 0.5);
 
+        // A soft round halo first: coloured, and it cannot be hidden by a mask, so
+        // the configured colour shows on screen even if the glyph does not.
+        uint64_t glow = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
+        if (r_is_objc_ptr(glow)) {
+            snow_set_rect(glow, "setBounds:", 0, 0, points * 1.35, points * 1.35);
+            snow_set_point(glow, "setPosition:", points / 2.0, points / 2.0);
+            snow_set_object(glow, "setBackgroundColor:", cgColor);
+            snow_set_double(glow, "setCornerRadius:", points * 0.675);
+            snow_set_float(glow, "setOpacity:", 0.30f);
+            r_msg2_main(flake, "addSublayer:", glow, 0, 0, 0);
+        }
+
+        // The flake itself: the symbol's alpha mask over the same colour.
         if (glyph) {
             uint64_t face = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
             uint64_t mask = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
             if (r_is_objc_ptr(face) && r_is_objc_ptr(mask)) {
                 snow_set_rect(face, "setBounds:", 0, 0, points, points);
                 snow_set_point(face, "setPosition:", points / 2.0, points / 2.0);
-                snow_set_object(face, "setBackgroundColor:", color);
+                snow_set_object(face, "setBackgroundColor:", cgColor);
                 snow_set_rect(mask, "setBounds:", 0, 0, points, points);
                 snow_set_point(mask, "setPosition:", points / 2.0, points / 2.0);
                 snow_set_double(mask, "setContentsScale:", screenScale);

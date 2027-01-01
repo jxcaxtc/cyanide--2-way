@@ -162,6 +162,8 @@ respring 也会清掉雪——因为它是内存里的东西，和仓库里其�
 
 设置 → 插件 → 雪花：开关、密度（10–100%）、雪花大小（40–200%）、**雪花颜色**（色盘自选，默认 `#BFE9FF` 冰蓝，没设置过时按白色渲染）、以及锁屏是否也下雪。颜色、密度、大小在下次 Run 生效；已经下着的雪在改设置后会整组重建并按当前颜色重新挂上。
 
-颜色的实现方式：SF Symbol 的 `CGImage` 是一张 RGB 全黑、只带 Alpha 的蒙版，`-imageWithTintColor:renderingMode:` 并不会把颜色烧进这张 `CGImage`，所以无论选什么颜色，雪片都会画成黑色。现在的做法是每片雪一个 `CALayer`，`backgroundColor` 设成所选颜色（默认 `#BFE9FF` 冰蓝），字形图只作为这一层的 `-mask`：形状来自蒙版，颜色来自底色，选什么颜色就一定是什么颜色。
+颜色的实现方式：SF Symbol 的 `CGImage` 是一张 RGB 全黑、只带 Alpha 的蒙版，`-imageWithTintColor:renderingMode:` 并不会把颜色烧进这张 `CGImage`，所以无论选什么颜色，雪片都会画成黑色。现在的做法是每片雪一个 `CALayer`，颜色来自这一层的 `backgroundColor`（默认 `#BFE9FF` 冰蓝），字形图只作为上面那层的 `-mask`：形状来自蒙版，颜色来自底色。
+
+注意 `CALayer.backgroundColor` 是 `CGColorRef`，不是 `UIColor`：直接塞 `UIColor` 对象不会报错，但一个像素都不会画（曾经 50 片雪全挂上却看不见，就是这个原因），必须先取 `color.CGColor`。每片雪下面还有一层低透明度的圆光晕，万一字形蒙版失效，雪依然可见。
 
 另注：本机（iPhone15,3 / iOS 27.2.1）上 `CAEmitterLayer` 配置全对也不发射，发射器那条路径已从代码里删除，只保留普通图层 + 动画这条能出雪的路。
