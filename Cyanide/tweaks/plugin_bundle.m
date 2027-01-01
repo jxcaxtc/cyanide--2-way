@@ -351,18 +351,18 @@ static BOOL pb_manifest_valid(NSDictionary *manifest, NSString *root, NSString *
     if ([kind isEqualToString:@"native"]) {
         id native = manifest[@"native"];
         if (![native isKindOfClass:NSDictionary.class]) {
-            pb_fail(&failure, 48, @"A native bundle needs \"native\": { \"class\": \"MyPluginClass\" } in bundle.json.");
-            return failure;
+            pb_fail(error, 48, @"A native bundle needs \"native\": { \"class\": \"MyPluginClass\" } in bundle.json.");
+            return NO;
         }
         NSString *klass = pb_string(native[@"class"], 128, NO);
         if (!klass || !pb_native_class_name_valid(klass)) {
-            pb_fail(&failure, 49, @"\"native.class\" must be a plain Objective-C class name, e.g. CyanideGravityPlugin.");
-            return failure;
+            pb_fail(error, 49, @"\"native.class\" must be a plain Objective-C class name, e.g. CyanideGravityPlugin.");
+            return NO;
         }
         NSArray *sources = native[@"sources"];
         if (sources != nil && ![sources isKindOfClass:NSArray.class]) {
-            pb_fail(&failure, 50, @"\"native.sources\" must be an array of .m paths, or left out to use src/*.m.");
-            return failure;
+            pb_fail(error, 50, @"\"native.sources\" must be an array of .m paths, or left out to use src/*.m.");
+            return NO;
         }
     }
 
