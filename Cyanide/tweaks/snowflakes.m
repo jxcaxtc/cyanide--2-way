@@ -338,16 +338,18 @@ static int snow_place_flakes(uint64_t windowLayer, long density, uint64_t glyph,
         snow_set_point(flake, "setPosition:", x, startY);
         snow_set_float(flake, "setOpacity:", flakeOpacity);
 
-        // A soft round halo first: coloured, and it cannot be hidden by a mask, so
-        // the configured colour shows on screen even if the glyph does not.
-        uint64_t glow = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
-        if (r_is_objc_ptr(glow)) {
-            snow_set_rect(glow, "setBounds:", 0, 0, points * 1.35, points * 1.35);
-            snow_set_point(glow, "setPosition:", points / 2.0, points / 2.0);
-            snow_set_object(glow, "setBackgroundColor:", cgColor);
-            snow_set_double(glow, "setCornerRadius:", points * 0.675);
-            snow_set_float(glow, "setOpacity:", 0.30f);
-            r_msg2_main(flake, "addSublayer:", glow, 0, 0, 0);
+        // No halo behind the glyph: it drew as a second, darker dot next to every
+        // snowflake. It is kept only for the case where this build has no glyph at
+        // all, so the snow is round dots instead of nothing.
+        if (!glyph) {
+            uint64_t dot = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
+            if (r_is_objc_ptr(dot)) {
+                snow_set_rect(dot, "setBounds:", 0, 0, points, points);
+                snow_set_point(dot, "setPosition:", points / 2.0, points / 2.0);
+                snow_set_object(dot, "setBackgroundColor:", cgColor);
+                snow_set_double(dot, "setCornerRadius:", points * 0.5);
+                r_msg2_main(flake, "addSublayer:", dot, 0, 0, 0);
+            }
         }
 
         // The flake itself: the symbol's alpha mask over the same colour.

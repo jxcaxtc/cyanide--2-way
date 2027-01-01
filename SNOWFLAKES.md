@@ -164,6 +164,6 @@ respring 也会清掉雪——因为它是内存里的东西，和仓库里其�
 
 颜色的实现方式：SF Symbol 的 `CGImage` 是一张 RGB 全黑、只带 Alpha 的蒙版，`-imageWithTintColor:renderingMode:` 并不会把颜色烧进这张 `CGImage`，所以无论选什么颜色，雪片都会画成黑色。现在的做法是每片雪一个 `CALayer`，颜色来自这一层的 `backgroundColor`（默认 `#BFE9FF` 冰蓝），字形图只作为上面那层的 `-mask`：形状来自蒙版，颜色来自底色。
 
-注意 `CALayer.backgroundColor` 是 `CGColorRef`，不是 `UIColor`：直接塞 `UIColor` 对象不会报错，但一个像素都不会画（曾经 50 片雪全挂上却看不见，就是这个原因），必须先取 `color.CGColor`。每片雪下面还有一层低透明度的圆光晕，万一字形蒙版失效，雪依然可见。
+注意 `CALayer.backgroundColor` 是 `CGColorRef`，不是 `UIColor`：直接塞 `UIColor` 对象不会报错，但一个像素都不会画（曾经 50 片雪全挂上却看不见，就是这个原因），必须先取 `color.CGColor`。字形蒙版生效后不再画任何垫底的圆点（那会变成雪花旁边的小黑点／小圆斑）；只有在取不到字形、退化成圆点雪时，才画实心圆。
 
 另注：本机（iPhone15,3 / iOS 27.2.1）上 `CAEmitterLayer` 配置全对也不发射，发射器那条路径已从代码里删除，只保留普通图层 + 动画这条能出雪的路。

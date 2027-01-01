@@ -82,9 +82,11 @@ class SnowflakesTests(unittest.TestCase):
         self.assertNotIn("imageWithTintColor", self.source.split("snow_flake_image")[1])
         self.assertIn('snow_set_object(mask, "setContents:", glyph)', self.source)
         self.assertIn('snow_set_object(face, "setMask:", mask)', self.source)
-        # A missing glyph must not cost the snow: the halo still falls.
         self.assertIn('if (glyph) {', self.source)
-        self.assertIn('snow_set_object(glow, "setBackgroundColor:", cgColor)', self.source)
+        # The glyph is the flake; no extra halo is drawn beside it. A plain dot is
+        # kept only for a build without the symbol.
+        self.assertIn('if (!glyph) {', self.source)
+        self.assertNotIn('setCornerRadius:", points * 0.675', self.source)
 
     def test_layer_colours_are_cgcolors(self):
         # -backgroundColor is a CGColorRef: a UIColor there paints nothing, which
