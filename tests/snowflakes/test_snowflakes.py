@@ -87,7 +87,9 @@ class SnowflakesTests(unittest.TestCase):
     def test_the_flakes_hang_off_the_named_container(self):
         # One named container per window is what Stop and "is it running" find, so
         # the flakes have to be its children rather than loose siblings.
-        place = self.source[self.source.index("static int snow_place_flakes"):self.source.index("static uint64_t snow_layer_named")]
+        place = self.source[self.source.index("static int snow_place_flakes"):]
+        # The forward declaration near the top is not the definition.
+        place = place[:place.index("static uint64_t snow_layer_named(uint64_t windowLayer)")]
         self.assertIn('snow_set_string(field, "setName:", SNOW_LAYER_NAME)', place)
         self.assertIn('r_msg2_main(field, "addSublayer:", flake', place)
         self.assertIn('r_msg2_main(windowLayer, "addSublayer:", field', place)

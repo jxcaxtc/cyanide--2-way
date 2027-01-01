@@ -74,6 +74,7 @@ static double g_snow_image_width;                  // its raster width in pixels
 
 static SnowRect snow_window_bounds(uint64_t layer);   // -bounds as a CGRect
 static double snow_screen_scale(void);
+static uint64_t snow_layer_named(uint64_t windowLayer);   // -sublayers walk by -name
 
 // ============================================================================
 // MARK: - Small helpers
@@ -248,7 +249,7 @@ static uint64_t snow_flake_image(double *widthPx)
     if (!cgImage) return 0;
     // -CGImage hands out a borrowed reference and the image itself is
     // autoreleased, so keep our own: the layers outlive this call by minutes.
-    if (!r_dlsym_call(R_TIMEOUT, "CGImageRetain", cgImage, 0, 0, 0, 0, 0, 0, 0, 0)) {
+    if (!r_dlsym_call(R_TIMEOUT, "CGImageRetain", cgImage, 0, 0, 0, 0, 0, 0, 0)) {
         printf("[SNOW] CGImageRetain failed\n");
         return 0;
     }
