@@ -5470,6 +5470,10 @@ Save anything open and restart the iPhone proactively; a controlled reboot beats
 		<string>本地文件</string>
 		<key>Run Tweak</key>
 		<string>运行插件</string>
+		<key>Apply %@</key>
+		<string>应用 %@</string>
+		<key>Turn Off %@</key>
+		<string>关闭 %@</string>
 		<key>Activate Tweak</key>
 		<string>启用插件</string>
 		<key>Queued — Run Apply Tweaks</key>

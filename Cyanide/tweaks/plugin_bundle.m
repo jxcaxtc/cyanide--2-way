@@ -33,6 +33,18 @@ enum { kPluginBundleMaxDepth = 4, kPluginBundleMaxIDLength = 96, kPluginBundleMa
 // Files a bundle may never carry: compiled code cannot be loaded by this App
 // (no compiler, no matching entitlements), and a signed binary from elsewhere
 // is exactly the thing an "import" must not pretend to install.
+// An .m/.h bundle is sources, not code: allowed in, but nothing in it is ever
+// run until the app is rebuilt with those sources compiled in.
+static BOOL pb_native_class_name_valid(NSString *name)
+{
+    if (name.length == 0 || name.length > 128) return NO;
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+                               @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"];
+    return [name rangeOfCharacterFromSet:allowed.invertedSet].location == NSNotFound &&
+           ![[NSCharacterSet decimalDigitCharacterSet] characterIsMember:[name characterAtIndex:0]] &&
+           ![name hasPrefix:@"_"] && ![name containsString:@"__"];
+}
+
 static BOOL pb_forbidden_extension(NSString *ext)
 {
     static NSSet<NSString *> *bad;
@@ -330,6 +342,28 @@ static BOOL pb_manifest_valid(NSDictionary *manifest, NSString *root, NSString *
             return NO;
         }
         if (entryOut) *entryOut = entry;
+    }
+
+    // Native bundles carry sources, never a binary, and have to say which class
+    // scripts/plugin_native_gen.py should publish. Checking it here means a
+    // bundle that cannot ever be compiled in is refused at import, not after a
+    // rebuild and a puzzled look.
+    if ([kind isEqualToString:@"native"]) {
+        id native = manifest[@"native"];
+        if (![native isKindOfClass:NSDictionary.class]) {
+            pb_fail(&failure, 48, @"A native bundle needs \"native\": { \"class\": \"MyPluginClass\" } in bundle.json.");
+            return failure;
+        }
+        NSString *klass = pb_string(native[@"class"], 128, NO);
+        if (!klass || !pb_native_class_name_valid(klass)) {
+            pb_fail(&failure, 49, @"\"native.class\" must be a plain Objective-C class name, e.g. CyanideGravityPlugin.");
+            return failure;
+        }
+        NSArray *sources = native[@"sources"];
+        if (sources != nil && ![sources isKindOfClass:NSArray.class]) {
+            pb_fail(&failure, 50, @"\"native.sources\" must be an array of .m paths, or left out to use src/*.m.");
+            return failure;
+        }
     }
 
     // Optional declared hashes: when present they are mandatory for the files

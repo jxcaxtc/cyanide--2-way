@@ -36,6 +36,9 @@ PATH_COMPONENT = re.compile(r"^[A-Za-z0-9._-]{1,96}$")
 ID_LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$")
 VERSION = re.compile(r"^\d{1,6}(\.\d{1,6}){1,2}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+# Objective-C class names: a letter first, then letters, digits and single
+# underscores. No double underscore: those are reserved for the runtime.
+NATIVE_CLASS = re.compile(r"^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*$")
 
 
 class Refused(Exception):
@@ -103,6 +106,26 @@ def _validate_manifest(manifest, prefix, entries):
         _check_path(entry)
         if (prefix + entry) not in entries:
             raise Refused(f'"entry" points at {entry}, which the archive does not contain')
+
+    if kind == "native":
+        native = manifest.get("native")
+        if not isinstance(native, dict):
+            raise Refused('a native bundle needs "native": { "class": "MyPluginClass" }')
+        klass = native.get("class")
+        if not isinstance(klass, str) or not NATIVE_CLASS.match(klass):
+            raise Refused('"native.class" must be a plain Objective-C class name')
+        sources = native.get("sources")
+        if sources is not None:
+            if not isinstance(sources, list) or not sources:
+                raise Refused('"native.sources" must be a non-empty array of .m paths')
+            for source in sources:
+                if not isinstance(source, str) or not source.endswith(".m"):
+                    raise Refused('every entry of "native.sources" must be a .m path')
+                _check_path(source)
+                if (prefix + source) not in entries:
+                    raise Refused(f'"native.sources" lists {source}, which the archive does not contain')
+        elif not any(name.endswith(".m") for name in entries):
+            raise Refused('a native bundle carries at least one .m source')
 
     declared = manifest.get("files")
     if declared is not None:
@@ -203,7 +226,10 @@ def cmd_validate(args):
     for name in info["files"]:
         print(f"  {len(info['entries'][name]):>8}  {name}")
     if info["kind"] == "native":
-        print("NOTE: native sources are stored, not compiled. Rebuild Cyanide to use them.")
+        ident = info["id"]
+        print("NOTE: native sources are stored, not compiled: copy this bundle into the repo as "
+              f"plugins/native/{ident}/ and rebuild "
+              "(scripts/plugin_native_gen.py compiles it in).")
     return 0
 
 

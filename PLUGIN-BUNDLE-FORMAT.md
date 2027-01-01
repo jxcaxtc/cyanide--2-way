@@ -5,8 +5,10 @@
 两者与本文冲突时，以本文为准。
 
 一句话：**`.cyplug` 就是一个 ZIP，根上放 `bundle.json`。**
-`kind: "script"` 的包进去就能用；`kind: "native"` 的包只存 `.m`/`.h` 源码，
-必须重新编译 Cyanide 才会生效——因为手机上没有编译器，编译好的二进制也不可能加载进这个 App。
+`kind: "script"` 的包进去就能用；`kind: "native"` 的包是 `.m`/`.h` 源码，
+手机上没有编译器，所以它的生效方式只有一种：把源码放进仓库 `plugins/native/<id>/`，
+重新编译，`scripts/plugin_native_gen.py` 会把它编进 App，QuickLoader 页面上就多出
+一行「应用 <名字>」。这条路已经打通，不需要手改 Xcode 工程。
 
 ---
 
@@ -67,7 +69,8 @@ snow.cyplug  (ZIP)
 | R6 | 单文件上限：`main.js` **512 KiB**，其它文件 **2 MiB**；空文件也算错 | — |
 | R7 | **不许携带编译产物**：`.dylib .so .a .o .framework .deb .ipa .app .xcarchive .dSYM .macho .arm64 .arm64e .bundle .plist` | 这个 App 只加载自己编译进主体的代码；外来二进制需要同款签名和 entitlements，导入器不会假装能装。 |
 | R8 | `kind = "script"`：`entry` 必须存在、必须是 UTF-8、必须能读成非空字符串 | 否则 QuickLoader 拿到空脚本会静默什么都不做。 |
-| R9 | `kind = "native"`：`.m`/`.h` 只允许放在包里（建议 `src/`），**不会被执行、不会被编译**，只登记 + 提示需要重编译 | iOS 上没有编译器；这是边界，不是偷懒。 |
+| R9 | `kind = "native"`：`.m`/`.h` 只允许放在包里（建议 `src/`），导入时**不会被执行、不会被编译**，只登记 + 告诉你放进 `plugins/native/<id>/` 重编译；重编译后由 `scripts/plugin_native_gen.py` 编进 App | iOS 上没有编译器；这是边界，不是偷懒。 |
+| R13 | `kind = "native"` 必须有 `"native": { "class": "类名" }`，`class` 是合法 Objective-C 类名；`native.sources` 若写了，每一项必须是包里存在的 `.m` | 编不进去的包在导入时就该被拒，而不是等一次重编译之后才发现。 |
 | R10 | `id` 已存在且没写 `"replace": true` → 拒绝 | 覆盖安装是一个决定，不是副作用。 |
 | R11 | 任何一步失败：解压目录整体删除，注册表不动 | 不留半个包。 |
 | R12 | 安装位置固定 `Documents/PluginBundles/<id>/`，注册表是 `NSUserDefaults` 的 `PluginBundlesRegistry` | 用户在「文件」App 里能看到、能删。 |
@@ -101,7 +104,7 @@ python3 tools/cyplug/cyplug.py pack-js --js snowflakes.js \
 ```
 
 仓库里的 `examples/snowflakes-1.0.cyplug` 就是上面第二条命令打出来的
-（`kind: script`，装上即可用）；`examples/snowflakes-native-1.0.cyplug`
+（`kind: script`，装上即可用）；`examples/hello-native-1.0.cyplug`
 是 `kind: native` 的样子（只有源码，导入后提示重编译）。
 
 `tests/plugin-bundle/test_plugin_bundle.py` 用这些命令把 R1–R12 逐条跑了一遍：
