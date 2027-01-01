@@ -146,6 +146,14 @@ static double snow_screen_scale(void)
     return scale;
 }
 
+// A double the render server can animate: CABasicAnimation's fromValue/toValue
+// are objects, so the number travels as an NSNumber.
+static uint64_t snow_number(double value)
+{
+    return r_msg2_main_raw(r_class("NSNumber"), "numberWithDouble:", &value, sizeof(value),
+                           NULL, 0, NULL, 0, NULL, 0);
+}
+
 // ============================================================================
 // MARK: - Windows
 // ============================================================================
