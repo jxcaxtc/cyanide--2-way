@@ -463,13 +463,13 @@ $3</string>
 		</dict>
 		<dict>
 			<key>pattern</key>
-			<string>(?s)^Not supported yet: (.+?) on iOS (.+?) \((.+?)\)\.\n\nOn iOS 27, Cyanide only runs on exact device and build pairs it has kernel offsets for\. This one isn't included yet\.\n\nThe supported list is at github\.com/kolbicz/Cyanide-terminus\.$</string>
+			<string>(?s)^Not supported yet: (.+?) on iOS (.+?) \((.+?)\)\.\n\nOn iOS 27, Cyanide only runs on exact device and build pairs it has kernel offsets for\. This one isn't included yet\.\n\nThe supported list is at github\.com/jxcaxtc/cyanide--2-way\.$</string>
 			<key>template</key>
 			<string>尚不支持：$1，iOS $2（$3）。
 
 在 iOS 27 上，Cyanide 只能在已有内核偏移量的设备与构建版本组合上运行。你的组合尚未收录。
 
-支持列表见 github.com/kolbicz/Cyanide-terminus。</string>
+支持列表见 github.com/jxcaxtc/cyanide--2-way。</string>
 		</dict>
 		<dict>
 			<key>pattern</key>
@@ -1963,6 +1963,10 @@ Apple 已在 iOS 27.3 中修复了 Cyanide 所依赖的 Apple 神经网络引擎
 		<string>导入插件包（.cyplug）</string>
 		<key>Import Plugin Bundle</key>
 		<string>导入插件包</string>
+		<key>Pick a .cyplug file: a ZIP with bundle.json at the top.
+A script bundle goes straight into QuickLoader and runs on the next Apply Tweaks. A native bundle only stores its .m/.h sources — Cyanide builds its tweaks into the app, so those have to be compiled before they can run.</key>
+		<string>选一个 .cyplug 文件：根目录里有 bundle.json 的 ZIP。
+脚本包会直接进 QuickLoader，下次点“应用插件”就跑；原生包只存它的 .m/.h 源码——Cyanide 把插件都编进了 App 本体，所以得先编译才能跑。</string>
 		<key>Bundle Imported</key>
 		<string>插件包已导入</string>
 		<key>Bundle Refused</key>
@@ -3047,8 +3051,8 @@ Back up first, change one thing at a time and restart to check it before the nex
 		<string>参与贡献</string>
 		<key>Build with ./scripts/build.sh — the IPA is packaged under build/. Sideload, test on device, attach Log-tab output to your PR.</key>
 		<string>使用 ./scripts/build.sh 构建，IPA 会打包到 build/ 下。侧载并在设备上测试，然后将“日志”标签页的输出附到你的 PR 中。</string>
-		<key>Source and issues: https://github.com/kolbicz/Cyanide-terminus</key>
-		<string>源代码和问题反馈：https://github.com/kolbicz/Cyanide-terminus</string>
+		<key>Source and issues: https://github.com/jxcaxtc/cyanide--2-way</key>
+		<string>源代码和问题反馈：https://github.com/jxcaxtc/cyanide--2-way</string>
 		<key>The new file is too large for a durable recovery preimage.</key>
 		<string>新文件过大，无法创建可靠的恢复备份。</string>
 		<key>The file was replaced while it was being opened. Nothing was changed; reload and try again.</key>

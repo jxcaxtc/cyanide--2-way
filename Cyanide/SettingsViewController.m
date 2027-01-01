@@ -3250,7 +3250,7 @@ NSString *settings_unsupported_message(void)
             @"Not supported yet: %s on iOS %@ (%s).\n\n"
              "On iOS 27, Cyanide only runs on exact device and build pairs it "
              "has kernel offsets for. This one isn't included yet.\n\n"
-             "The supported list is at github.com/kolbicz/Cyanide-terminus.",
+             "The supported list is at github.com/jxcaxtc/cyanide--2-way.",
             machine, version, build];
     }
     if (settings_legacy_release_supported()) {
@@ -10895,6 +10895,13 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             BOOL runCylinder = settings_enabled_tweak_should_run(d, kSettingsCylinderEnabled, springBoardPendingOnly);
             BOOL runCircleIcons = settings_enabled_tweak_should_run(d, kSettingsCircleIconsEnabled, springBoardPendingOnly);
             BOOL runSnowflakes = settings_enabled_tweak_should_run(d, kSettingsSnowflakesEnabled, springBoardPendingOnly);
+            // Enabled, but SpringBoard has no snow layer under that name --
+            // after a respring, after a run that failed to find the Home Screen
+            // window, or when the "applied" flag outlived the layer. Put it back
+            // rather than trusting the flag.
+            if (!runSnowflakes && [d boolForKey:kSettingsSnowflakesEnabled] &&
+                g_springboard_rc_ready && !snowflakes_is_running_in_session())
+                runSnowflakes = YES;
             BOOL runThemer = settings_enabled_tweak_should_run(d, kSettingsThemerEnabled, springBoardPendingOnly);
             BOOL runSnowBoardLite = settings_enabled_tweak_should_run(d, kSettingsSnowBoardLiteEnabled, springBoardPendingOnly);
             BOOL runLiveWP = settings_enabled_tweak_should_run(d, kSettingsLiveWPEnabled, springBoardPendingOnly);
@@ -19063,7 +19070,7 @@ static NSString *settings_bundle_row_unavailable(NSDictionary *row)
 
 - (void)openReleasesPage
 {
-    NSURL *url = [NSURL URLWithString:@"https://github.com/kolbicz/Cyanide-terminus/releases"];
+    NSURL *url = [NSURL URLWithString:@"https://github.com/jxcaxtc/cyanide--2-way/releases"];
     if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
 }
 

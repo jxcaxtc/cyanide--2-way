@@ -1,3 +1,59 @@
+# Cyanide 二开版 — `jxcaxtc/cyanide--2-way`
+
+这是 [kolbicz/Cyanide-terminus](https://github.com/kolbicz/Cyanide-terminus) 的个人二开（fork），
+在原版基础上只做加法：**内置雪花插件**、**`.cyplug` 插件包导入**，并把应用内的检测更新、
+仓库链接、插件编写说明全部指向本仓库。内核利用与 RemoteCall 那部分一行未改。
+
+上游原版说明保留在下面「上游原文」一节，设备支持列表、偏移表、限制说明都以那一节为准。
+
+## 这份二开改了什么
+
+| 改动 | 位置 | 说明 |
+| --- | --- | --- |
+| 内置雪花 | `Cyanide/tweaks/snowflakes.{h,m}` | 原生 `CAEmitterLayer`，主屏 + 可选锁屏，走 RemoteCall 一次性挂在 SpringBoard 窗口层上，之后由 CoreAnimation 渲染服务跑，不掉帧、不常驻线程。设置 → 插件 → 雪花调密度、大小、锁屏开关 |
+| 插件包导入 | `Cyanide/tweaks/plugin_bundle.{h,m}` | QuickLoader 页新增「Import Plugin Bundle (.cyplug)」，ZIP + `bundle.json`，规则见 [`PLUGIN-BUNDLE-FORMAT.md`](PLUGIN-BUNDLE-FORMAT.md)（R1–R12） |
+| 检测更新指向本仓库 | `Cyanide/UpdateChecker.m` | release feed 改为 `api.github.com/repos/jxcaxtc/cyanide--2-way/releases` |
+| 仓库链接 | 设置页 / 安装页 / 文档页 / 中文包 | 全部替换为 `jxcaxtc/cyanide--2-way` |
+| 应用内插件说明 | `Cyanide/installer/JSTweakDocsViewController.m` | 重写为「Write Your Own Plugins」，新增 `.cyplug` 规则页，导出文件名改为 `Cyanide Plugin Docs.md` |
+
+## 怎么编译
+
+不需要 Mac。仓库自带 GitHub Actions 工作流（`.github/workflows/build-ipa.yml`），
+`macos-latest` 上跑两个静态测试再 `bash scripts/build_portable.sh` 出 IPA：
+
+1. 改完代码 push 到 `main`，或到 **Actions → Build IPA → Run workflow** 手动触发。
+2. 等 runner 跑完，在该次运行的 **Artifacts → `Cyanide-ipa`** 下下载 zip，里面是未签名 `Cyanide-2.0.12.ipa`。
+3. 用自签工具（AltStore / SideStore / Sideloadly / 你自己常用的）签名安装。
+
+`CODE_SIGNING_ALLOWED=NO`，所以出的是未签名包，签名由你的工具完成。想在本地 Mac 上编也行：
+`bash scripts/build_portable.sh`（与上游 `build.sh` 同样的 xcodebuild 参数，去掉了只能在 macOS 上用的 `PlistBuddy` 和 `ditto`）。
+
+## 怎么用雪花
+
+装好后：**插件（Installer）→ Snowflakes → Enable**，然后按 App 的 **Run / Apply**。
+画在 SpringBoard 上，所以 Respring 会把它带走，重新 Run 一次即可。
+不显示时看日志里这几行：`[SETTINGS] Snowflakes result=1`、`[SNOW] window N (home): snow attached`。
+失败时会有 `[SNOW] This build has no snowflake symbol…` / `[SNOW] window too small…` /
+`[SNOW] No Home Screen window answered; snow is on the largest window.` 之类的具体原因。
+
+## 怎么用 `.cyplug` 插件包
+
+「文件」App 里放一个 `.cyplug`（就是 ZIP），QuickLoader → **Import Plugin Bundle** → 选它。
+包必须：根上有 `bundle.json`；`spec` 为数字 `1`；`id` 是反向域名小写；`kind` 只能是 `script`
+或 `native`；`script` 要有 `entry`（默认 `main.js`）；`native` 只存 `.m/.h` 源码、**不在手机上编译**；
+不许符号链接、不许绝对路径、不许带 `.dylib/.deb/.ipa` 等产物；整包 ≤ 8 MiB、≤ 256 个文件。
+电脑上可以先校验/打包：`python3 tools/cyplug/cyplug.py validate <pack.cyplug>` / `pack`。
+示例在 `examples/`。
+
+## 许可与归属
+
+上游是 **AGPL-3.0**，这份二开沿用同一许可，并对上游作者 kolbicz 与所有贡献者保留完整署名。
+JS 引擎由 @MinePlayer16 贡献。要合并回上游的改动请提给上游仓库，不要提给这里。
+
+---
+
+# 上游原文（Upstream README，未改动）
+
 ## Install
 
 **For iOS 27.0 to 27.2.1 only.** Check [Supported devices](#supported-devices) first.

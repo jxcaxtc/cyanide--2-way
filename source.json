@@ -2,9 +2,9 @@
   "name": "Cyanide",
   "subtitle": "iOS 27 tweaks and system tools",
   "description": "Cyanide Terminus provides tweaks and system tools for supported devices and builds on iOS and iPadOS 27.0 through 27.2.1. For older systems, use the separate Cyanide 1.x release.",
-  "iconURL": "https://raw.githubusercontent.com/kolbicz/Cyanide-terminus/main/Cyanide/Assets.xcassets/AppIcon.appiconset/icon-ios-1024x1024.png",
-  "headerURL": "https://raw.githubusercontent.com/kolbicz/Cyanide-terminus/main/Cyanide/Assets.xcassets/AppIcon.appiconset/icon-ios-1024x1024.png",
-  "website": "https://github.com/kolbicz/Cyanide-terminus",
+  "iconURL": "https://raw.githubusercontent.com/jxcaxtc/cyanide--2-way/main/Cyanide/Assets.xcassets/AppIcon.appiconset/icon-ios-1024x1024.png",
+  "headerURL": "https://raw.githubusercontent.com/jxcaxtc/cyanide--2-way/main/Cyanide/Assets.xcassets/AppIcon.appiconset/icon-ios-1024x1024.png",
+  "website": "https://github.com/jxcaxtc/cyanide--2-way",
   "tintColor": "#02D7E0",
   "featuredApps": [
     "com.zeroxjf.ios-cyanide1"
@@ -16,7 +16,7 @@
       "developerName": "kolbicz",
       "subtitle": "iOS 27 tweaks and system tools",
       "localizedDescription": "Cyanide Terminus provides tweaks and system tools for supported devices and builds on iOS and iPadOS 27.0 through 27.2.1. For older systems, use the separate Cyanide 1.x release.",
-      "iconURL": "https://raw.githubusercontent.com/kolbicz/Cyanide-terminus/main/Cyanide/Assets.xcassets/AppIcon.appiconset/icon-ios-1024x1024.png",
+      "iconURL": "https://raw.githubusercontent.com/jxcaxtc/cyanide--2-way/main/Cyanide/Assets.xcassets/AppIcon.appiconset/icon-ios-1024x1024.png",
       "tintColor": "#02D7E0",
       "versions": [
         {

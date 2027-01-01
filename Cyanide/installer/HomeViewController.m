@@ -26,8 +26,8 @@ static NSString *home_sysctl_string(const char *name)
     return [NSString stringWithUTF8String:value];
 }
 
-static NSString * const kGitHubIssuesURL = @"https://github.com/kolbicz/Cyanide-terminus/issues";
-static NSString * const kGitHubRepoURL   = @"https://github.com/kolbicz/Cyanide-terminus";
+static NSString * const kGitHubIssuesURL = @"https://github.com/jxcaxtc/cyanide--2-way/issues";
+static NSString * const kGitHubRepoURL   = @"https://github.com/jxcaxtc/cyanide--2-way";
 
 NSString * const kHomeShowsGetStarted = @"HomeShowsGetStarted";
 

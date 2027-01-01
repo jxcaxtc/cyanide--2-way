@@ -39,6 +39,7 @@
 
 #import "snowflakes.h"
 #import "remote_objc.h"
+#import "sb_walk.h"
 #import "../LogTextView.h"
 #import "../TaskRop/RemoteCall.h"
 
@@ -141,13 +142,20 @@ static int snow_windows(uint64_t *out, int cap)
 {
     uint64_t app = r_msg2_main(r_class("UIApplication"), "sharedApplication", 0, 0, 0, 0);
     if (!r_is_objc_ptr(app)) return 0;
-    uint64_t windows = r_msg2_main(app, "windows", 0, 0, 0, 0);
-    if (!r_is_objc_ptr(windows)) return 0;
-    const uint64_t count = r_msg2_main(windows, "count", 0, 0, 0, 0);
     int written = 0;
-    for (uint64_t i = 0; i < count && written < cap; i++) {
-        uint64_t window = r_msg2_main(windows, "objectAtIndex:", i, 0, 0, 0);
-        if (r_is_objc_ptr(window)) out[written++] = window;
+    uint64_t windows = r_msg2_main(app, "windows", 0, 0, 0, 0);
+    if (r_is_objc_ptr(windows)) {
+        const uint64_t count = r_msg2_main(windows, "count", 0, 0, 0, 0);
+        for (uint64_t i = 0; i < count && written < cap; i++) {
+            uint64_t window = r_msg2_main(windows, "objectAtIndex:", i, 0, 0, 0);
+            if (r_is_objc_ptr(window)) out[written++] = window;
+        }
+    }
+    // A scene-based SpringBoard can leave -windows empty. -keyWindow is the
+    // only handle UIKit still hands out then, and it is the window on screen.
+    if (written == 0) {
+        uint64_t key = r_msg2_main(app, "keyWindow", 0, 0, 0, 0);
+        if (r_is_objc_ptr(key)) out[written++] = key;
     }
     return written;
 }
@@ -366,6 +374,44 @@ static uint64_t snow_layer_named(uint64_t windowLayer)
 // MARK: - Entry points
 // ============================================================================
 
+// The Home Screen window on iOS 27: anchor on an icon list and ask which window
+// it lives in. Reliable where hunting for SBHomeScreenView is not -- that view
+// sits deeper than two levels on some builds, and a wrong window would put the
+// snow behind the icons where nobody sees it.
+static uint64_t snow_home_window_from_icons(void)
+{
+    uint64_t lists[8] = {0};
+    const int n = sb_collect_views_in_windows_main(r_class("SBIconListView"), lists, 8);
+    for (int i = 0; i < n; i++) {
+        uint64_t window = r_msg2_main(lists[i], "window", 0, 0, 0, 0);
+        if (r_is_objc_ptr(window)) return window;
+    }
+    return 0;
+}
+
+static double snow_window_area(uint64_t window)
+{
+    if (!r_is_objc_ptr(window)) return 0;
+    SnowRect bounds = {0};
+    r_msg2_main_struct_ret(window, "bounds", &bounds, sizeof(bounds),
+                           NULL, 0, NULL, 0, NULL, 0, NULL, 0);
+    if (!(bounds.w >= 80 && bounds.h >= 80)) return 0;
+    return bounds.w * bounds.h;
+}
+
+// Last resort when no icon list answers: the biggest window is the one the user
+// is looking at.
+static uint64_t snow_largest_window(uint64_t *windows, int count)
+{
+    uint64_t best = 0;
+    double bestArea = 0;
+    for (int i = 0; i < count; i++) {
+        const double area = snow_window_area(windows[i]);
+        if (area > bestArea) { bestArea = area; best = windows[i]; }
+    }
+    return best;
+}
+
 bool snowflakes_apply_in_session(long density, long sizePercent, bool onLockScreen)
 {
     if (density < SNOWFLAKES_DENSITY_MIN || density > SNOWFLAKES_DENSITY_MAX)
@@ -395,13 +441,28 @@ bool snowflakes_apply_in_session(long density, long sizePercent, bool onLockScre
         return false;
     }
 
+    const uint64_t anchored = snow_home_window_from_icons();
     int covered = 0;
     for (int i = 0; i < count; i++) {
-        const bool home = snow_window_is_home(windows[i]);
+        const bool home = windows[i] == anchored || snow_window_is_home(windows[i]);
         const bool lock = onLockScreen && snow_window_is_lock(windows[i]);
         if (!home && !lock) continue;
         uint64_t layer = snow_layer_named(r_msg2_main(windows[i], "layer", 0, 0, 0, 0));
-        if (snow_attach(windows[i], density, scale, cgImage, &layer)) covered++;
+        const bool ok = snow_attach(windows[i], density, scale, cgImage, &layer);
+        log_user("[SNOW] window %d (%s): %s\n", i, home ? "home" : "lock",
+                 ok ? "snow attached" : "could not attach");
+        if (ok) covered++;
+    }
+
+    if (covered == 0 && count > 0) {
+        // No Home Screen window answered: put the snow on the biggest window so
+        // it still lands where the user is looking instead of doing nothing.
+        uint64_t fallback = snow_largest_window(windows, count);
+        uint64_t layer = fallback ? snow_layer_named(r_msg2_main(fallback, "layer", 0, 0, 0, 0)) : 0;
+        if (r_is_objc_ptr(fallback) && snow_attach(fallback, density, scale, cgImage, &layer)) {
+            covered = 1;
+            log_user("[SNOW] No Home Screen window answered; snow is on the largest window.\n");
+        }
     }
 
     if (covered == 0) {

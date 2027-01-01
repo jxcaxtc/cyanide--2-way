@@ -155,3 +155,5 @@ respring 也会清掉雪——因为它是内存里的东西，和仓库里其�
 1. `settings_enabled_tweak_should_run` / `settings_mark_tweak_applied` 签名与你的分支不同——它们在这份源码里是现成的，照着 `runCircleIcons` 抄即可；
 2. `settings_run_actions()` 里我插的那段 `sessionLost` 检查前后的顺序——如果前面的步骤结构不同，把雪那段挪到 Cylinder 之后、`enabledTweaks` 汇总之前就行，它不依赖任何布局状态；
 3. `r_msg2_main_struct_ret` 读 `scale` 的地方：`CGFloat` 不是结构体，但走这条按字节读的通道是安全的（8 字节），如果编译器抱怨，换成 `r_msg2_main_raw` + 8 字节缓冲即可。
+
+> 版本说明（二开仓库 `jxcaxtc/cyanide--2-way`）：`apply_snowflakes.py` 只复现最初那版注入（雪花 + `.cyplug`）。之后的加固定位（用 `SBIconListView` 反查主屏窗口、`-keyWindow` 兜底、最大窗口兜底、逐窗口 `[SNOW]` 日志、开启但图层不在时强制补跑）、检测更新与文档改写是直接改树的，不在脚本里；以本仓库源码和 `snowflakes-code-changes.diff` 为准。

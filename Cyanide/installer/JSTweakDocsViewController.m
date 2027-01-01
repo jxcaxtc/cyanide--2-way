@@ -60,9 +60,26 @@
 
 - (void)buildTweakDocsInStack:(UIStackView *)stack
 {
-    [stack addArrangedSubview:[self introCard:@"Build JavaScript Tweaks"
-                                        body:@"Write .js scripts that run inside SpringBoard through Cyanide's RemoteCall bridge. Publish them as a source repo or load them locally with QuickLoader."
-                                      credit:@"JavaScript engine contributed by @MinePlayer16"]];
+    [stack addArrangedSubview:[self introCard:@"Write Your Own Plugins"
+                                        body:@"Two ways in. QuickLoader runs a plain .js file you pick from Files. A .cyplug bundle is a ZIP with a bundle.json manifest, imported from the QuickLoader page with all of its rules checked before anything is written to disk. Either way the code runs inside SpringBoard through the RemoteCall bridge. This guide is maintained by this fork, so it describes exactly what this build accepts."
+                                      credit:@"JavaScript engine by @MinePlayer16; bundle format by this fork"]];
+
+    [stack addArrangedSubview:[self docCard:@"Plugin Bundle (.cyplug)"
+        body:@"A .cyplug file is a ZIP whose root holds bundle.json. Cyanide validates the whole archive first: if one rule fails, nothing is installed.\n\n"
+              "Rules this build enforces:\n"
+              "1. Extension .cyplug or .zip, archive at most 8 MiB.\n"
+              "2. bundle.json at the root, UTF-8, at most 64 KiB. A single wrapping folder is also accepted, one level only.\n"
+              "3. spec must be the number 1. id is reverse-domain, lower case, two or more dot-separated parts of [a-z0-9-], each starting and ending with a letter or digit, 32 characters per part, 96 in total. id becomes the install folder name and the registry key.\n"
+              "4. name 1-48 characters, version like 1.0 or 1.2.3 with pure numeric parts of at most 6 digits.\n"
+              "5. kind is script or native. The only two values.\n"
+              "6. script needs entry (default main.js): relative, .js, present, UTF-8, non-empty after trimming.\n"
+              "7. native needs at least one .m. Sources are stored and listed only, never compiled or executed on the phone.\n"
+              "8. No symlinks. Paths stay relative: no leading slash, no \"..\", no colon, no backslash. Each path component uses [A-Za-z0-9._-] and at most 96 characters.\n"
+              "9. At most 256 files, directory depth 4. entry at most 512 KiB, every other file at most 2 MiB, empty files rejected.\n"
+              "10. No build output: .dylib .so .a .o .framework .deb .ipa .app .xcarchive .dSYM .macho .arm64 .arm64e .bundle .plist are refused.\n"
+              "11. If files is present it is strict mode: every listed path must match its sha256 and unlisted files are refused. Otherwise the sha256 list is only recorded.\n"
+              "12. Reinstalling an existing id needs \"replace\": true. A failed import deletes its staging folder and leaves the registry untouched.\n\n"
+              "Installs land in Documents/PluginBundles/<id>/ and are listed in NSUserDefaults under PluginBundlesRegistry, so you can inspect or delete them in the Files app."]];
 
     [stack addArrangedSubview:[self docCard:@"Writing a Tweak"
         body:@"A tweak is a plain .js file that runs inside JavaScriptCore. 64-bit pointers are passed as hex strings (e.g. \"0x105f2a000\"). Wrap your code in an IIFE:\n\n"
@@ -286,8 +303,8 @@
 - (NSString *)tweakMarkdown
 {
     return
-    @"# Cyanide JavaScript Tweak Documentation\n\n"
-    "JavaScript engine contributed by @MinePlayer16.\n\n"
+    @"# Cyanide Plugin Documentation (fork)\n\n"
+    "JavaScript engine contributed by @MinePlayer16. Bundle format maintained by this fork.\n\n"
     "---\n\n"
     "## Writing a Tweak\n\n"
     "A tweak is a plain .js file that runs inside JavaScriptCore. 64-bit pointers are hex strings. Wrap code in an IIFE:\n\n"
