@@ -83,6 +83,15 @@ static bool snow_set_float(uint64_t obj, const char *sel, float value)
     return r_last_main_ok();
 }
 
+// A CGFloat property, which is a double argument: -zPosition, -opacity and
+// -contentsScale go through here.
+static bool snow_set_double(uint64_t obj, const char *sel, double value)
+{
+    if (!r_is_objc_ptr(obj) || !sel) return false;
+    r_msg2_main_raw(obj, sel, &value, sizeof(value), NULL, 0, NULL, 0, NULL, 0);
+    return r_last_main_ok();
+}
+
 static bool snow_set_point(uint64_t obj, const char *sel, double x, double y)
 {
     SnowPoint point = {x, y};
@@ -265,6 +274,7 @@ static bool snow_make_cell(uint64_t cgImage, double scale, uint64_t *outCell)
     ok = snow_set_float(cell, "setYAcceleration:", 26.0f) && ok;
     ok = snow_set_float(cell, "setScale:", (float)scale) && ok;
     ok = snow_set_float(cell, "setScaleRange:", (float)(scale * 0.55)) && ok;
+    ok = snow_set_double(cell, "setContentsScale:", snow_screen_scale()) && ok;
     ok = snow_set_float(cell, "setSpin:", 0.5f) && ok;
     ok = snow_set_float(cell, "setSpinRange:", 1.0f) && ok;
     // Fade in and out instead of popping at the edges of the screen.
@@ -325,13 +335,22 @@ static bool snow_attach(uint64_t window, long density, double scale,
 
     bool ok = snow_set_string(layer, "setName:", SNOW_LAYER_NAME);
     ok = snow_set_rect(layer, "setFrame:", bounds.x, bounds.y, bounds.w, bounds.h) && ok;
+    // Line + outline is the emission mode that actually emits along the top
+    // edge. Line + surface has no area to fill, so it makes no flakes at all --
+    // a layer that is attached, configured, and completely empty.
     ok = snow_set_string(layer, "setEmitterShape:", "line") && ok;
-    ok = snow_set_string(layer, "setEmitterMode:", "surface") && ok;
+    ok = snow_set_string(layer, "setEmitterMode:", "outline") && ok;
     // A line across the top edge: emitterPosition is the centre of that line.
     ok = snow_set_point(layer, "setEmitterPosition:", bounds.w / 2.0, -24.0) && ok;
-    ok = snow_set_size(layer, "setEmitterSize:", bounds.w * 1.2, 2.0) && ok;
+    ok = snow_set_size(layer, "setEmitterSize:", bounds.w * 1.2, 1.0) && ok;
     ok = snow_set_float(layer, "setBirthRate:", birthRate) && ok;
     r_msg2_main(layer, "setAutoresizingMask:", SNOW_AUTORESIZE, 0, 0, 0);
+    // Above everything the window owns, and explicitly showing: a layer that
+    // inherits a hidden or translucent parent is attached and still invisible.
+    snow_set_double(layer, "setZPosition:", 1000.0);
+    snow_set_double(layer, "setOpacity:", 1.0);
+    snow_set_double(layer, "setContentsScale:", snow_screen_scale());
+    r_msg2_main(layer, "setHidden:", 0, 0, 0);
 
     uint64_t cells = r_msg2_main(r_class("NSArray"), "arrayWithObject:", cell, 0, 0, 0);
     ok = r_is_objc_ptr(cells) && snow_set_object(layer, "setEmitterCells:", cells) && ok;
@@ -374,19 +393,95 @@ static uint64_t snow_layer_named(uint64_t windowLayer)
 // MARK: - Entry points
 // ============================================================================
 
-// The Home Screen window on iOS 27: anchor on an icon list and ask which window
-// it lives in. Reliable where hunting for SBHomeScreenView is not -- that view
-// sits deeper than two levels on some builds, and a wrong window would put the
-// snow behind the icons where nobody sees it.
-static uint64_t snow_home_window_from_icons(void)
+// Every window that owns an icon list. The Home Screen one is among them, and
+// so are the offscreen and snapshot windows SpringBoard keeps around for app
+// launch animations -- which is why the caller still has to check visibility
+// before choosing.
+static int snow_icon_windows(uint64_t *out, int cap)
 {
-    uint64_t lists[8] = {0};
-    const int n = sb_collect_views_in_windows_main(r_class("SBIconListView"), lists, 8);
-    for (int i = 0; i < n; i++) {
+    uint64_t lists[16] = {0};
+    const int n = sb_collect_views_in_windows_main(r_class("SBIconListView"), lists, 16);
+    int written = 0;
+    for (int i = 0; i < n && written < cap; i++) {
         uint64_t window = r_msg2_main(lists[i], "window", 0, 0, 0, 0);
-        if (r_is_objc_ptr(window)) return window;
+        if (!r_is_objc_ptr(window)) continue;
+        bool dup = false;
+        for (int j = 0; j < written; j++) if (out[j] == window) dup = true;
+        if (!dup) out[written++] = window;
     }
-    return 0;
+    return written;
+}
+
+// CGFloat and BOOL returns come back in x0, so the bits are read back as they
+// are. A float property returns in s0, which is why -birthRate and friends go
+// through the NSInvocation path instead.
+static double snow_double_ret(uint64_t obj, const char *sel)
+{
+    const uint64_t bits = r_msg2_main(obj, sel, 0, 0, 0, 0);
+    double value = 0;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static double snow_float_ret(uint64_t obj, const char *sel)
+{
+    const uint64_t bits = r_msg2_main_raw(obj, sel, NULL, 0, NULL, 0, NULL, 0, NULL, 0);
+    const uint32_t raw = (uint32_t)(bits & 0xffffffffu);
+    float value = 0;
+    memcpy(&value, &raw, sizeof(value));
+    return (double)value;
+}
+
+static bool snow_bool_ret(uint64_t obj, const char *sel)
+{
+    return (r_msg2_main(obj, sel, 0, 0, 0, 0) & 0xff) != 0;
+}
+
+static SnowRect snow_window_bounds(uint64_t window)
+{
+    SnowRect bounds = {0};
+    if (r_is_objc_ptr(window))
+        r_msg2_main_struct_ret(window, "bounds", &bounds, sizeof(bounds),
+                               NULL, 0, NULL, 0, NULL, 0, NULL, 0);
+    return bounds;
+}
+
+// One line per window in the log: the class, its level, and whether it is on the
+// screen at all. This is what tells a window-that-is-not-showing problem apart
+// from a flake-that-does-not-draw problem.
+static void snow_window_log(uint64_t window, int index, bool icons)
+{
+    const SnowRect bounds = snow_window_bounds(window);
+    char name[96] = {0};
+    uint64_t description = r_msg2_main(window, "description", 0, 0, 0, 0);
+    if (r_is_objc_ptr(description)) r_read_nsstring(description, name, sizeof(name));
+    for (char *p = name; *p; p++) if (*p == '\n' || *p == '\r' || *p == '%') *p = ' ';
+    log_user("[SNOW] window %d %s level=%.0f hidden=%d alpha=%.2f %.0fx%.0f icons=%d\n",
+             index, name[0] ? name : "(unnamed)",
+             snow_double_ret(window, "windowLevel"),
+             snow_bool_ret(window, "isHidden") ? 1 : 0,
+             snow_double_ret(window, "alpha"), bounds.w, bounds.h, icons ? 1 : 0);
+}
+
+// Read back what SpringBoard actually holds, so "attached" is never the last
+// word: a layer with no cells, or a cell with no contents, is invisible.
+static void snow_report(uint64_t layer)
+{
+    uint64_t cells = r_msg2_main(layer, "emitterCells", 0, 0, 0, 0);
+    const uint64_t count = r_is_objc_ptr(cells) ? r_msg2_main(cells, "count", 0, 0, 0, 0) : 0;
+    const SnowRect frame = snow_window_bounds(layer);
+    log_user("[SNOW] layer %.0fx%.0f superlayer=%d cells=%llu birthRate=%.2f opacity=%.2f\n",
+             frame.w, frame.h, r_is_objc_ptr(r_msg2_main(layer, "superlayer", 0, 0, 0, 0)) ? 1 : 0,
+             (unsigned long long)count, snow_float_ret(layer, "birthRate"),
+             snow_float_ret(layer, "opacity"));
+    if (count > 0) {
+        uint64_t cell = r_msg2_main(cells, "objectAtIndex:", 0, 0, 0, 0);
+        if (r_is_objc_ptr(cell))
+            log_user("[SNOW] cell contents=0x%llx birthRate=%.2f lifetime=%.1f scale=%.2f velocity=%.1f\n",
+                     (unsigned long long)r_msg2_main(cell, "contents", 0, 0, 0, 0),
+                     snow_float_ret(cell, "birthRate"), snow_float_ret(cell, "lifetime"),
+                     snow_float_ret(cell, "scale"), snow_float_ret(cell, "velocity"));
+    }
 }
 
 static double snow_window_area(uint64_t window)
@@ -441,28 +536,59 @@ bool snowflakes_apply_in_session(long density, long sizePercent, bool onLockScre
         return false;
     }
 
-    const uint64_t anchored = snow_home_window_from_icons();
-    int covered = 0;
-    for (int i = 0; i < count; i++) {
-        const bool home = windows[i] == anchored || snow_window_is_home(windows[i]);
-        const bool lock = onLockScreen && snow_window_is_lock(windows[i]);
-        if (!home && !lock) continue;
-        uint64_t layer = snow_layer_named(r_msg2_main(windows[i], "layer", 0, 0, 0, 0));
-        const bool ok = snow_attach(windows[i], density, scale, cgImage, &layer);
-        log_user("[SNOW] window %d (%s): %s\n", i, home ? "home" : "lock",
-                 ok ? "snow attached" : "could not attach");
-        if (ok) covered++;
+    uint64_t iconWindows[SNOW_MAX_WINDOWS] = {0};
+    const int iconCount = snow_icon_windows(iconWindows, SNOW_MAX_WINDOWS);
+
+    double screenArea = 0;
+    uint64_t screen = r_msg2_main(r_class("UIScreen"), "mainScreen", 0, 0, 0, 0);
+    if (r_is_objc_ptr(screen)) {
+        const SnowRect screenBounds = snow_window_bounds(screen);
+        screenArea = screenBounds.w * screenBounds.h;
     }
 
-    if (covered == 0 && count > 0) {
-        // No Home Screen window answered: put the snow on the biggest window so
-        // it still lands where the user is looking instead of doing nothing.
-        uint64_t fallback = snow_largest_window(windows, count);
-        uint64_t layer = fallback ? snow_layer_named(r_msg2_main(fallback, "layer", 0, 0, 0, 0)) : 0;
-        if (r_is_objc_ptr(fallback) && snow_attach(fallback, density, scale, cgImage, &layer)) {
-            covered = 1;
-            log_user("[SNOW] No Home Screen window answered; snow is on the largest window.\n");
+    // Pick the window the user is actually looking at. A hidden, zero-alpha or
+    // half-size window that merely owns an icon list would take the flakes with
+    // it and show nothing, which is exactly how the snow can be "attached" and
+    // still invisible.
+    uint64_t home = 0, lock = 0, fallback = 0;
+    double homeLevel = -1e9, fallbackLevel = -1e9;
+    for (int i = 0; i < count; i++) {
+        bool icons = false;
+        for (int k = 0; k < iconCount; k++) if (iconWindows[k] == windows[i]) icons = true;
+        snow_window_log(windows[i], i, icons);
+
+        const SnowRect bounds = snow_window_bounds(windows[i]);
+        if (snow_bool_ret(windows[i], "isHidden")) continue;
+        if (!(snow_double_ret(windows[i], "alpha") > 0.5)) continue;
+        if (!(bounds.w * bounds.h >= screenArea * 0.4)) continue;
+
+        const double level = snow_double_ret(windows[i], "windowLevel");
+        if (level >= fallbackLevel) { fallbackLevel = level; fallback = windows[i]; }
+        if ((icons || snow_window_is_home(windows[i])) && level >= homeLevel) {
+            homeLevel = level;
+            home = windows[i];
         }
+        if (onLockScreen && snow_window_is_lock(windows[i])) lock = windows[i];
+    }
+    if (!home) {
+        home = fallback ? fallback : snow_largest_window(windows, count);
+        log_user("[SNOW] No visible Home Screen window; using the front window instead.\n");
+    }
+
+    int covered = 0;
+    if (r_is_objc_ptr(home)) {
+        uint64_t layer = snow_layer_named(r_msg2_main(home, "layer", 0, 0, 0, 0));
+        const bool ok = snow_attach(home, density, scale, cgImage, &layer);
+        if (ok) {
+            covered++;
+            snow_report(layer);
+        } else {
+            log_user("[SNOW] The Home Screen window refused the snow.\n");
+        }
+    }
+    if (onLockScreen && r_is_objc_ptr(lock) && lock != home) {
+        uint64_t layer = snow_layer_named(r_msg2_main(lock, "layer", 0, 0, 0, 0));
+        if (snow_attach(lock, density, scale, cgImage, &layer)) covered++;
     }
 
     if (covered == 0) {
@@ -470,7 +596,7 @@ bool snowflakes_apply_in_session(long density, long sizePercent, bool onLockScre
         return false;
     }
     log_user("[SNOW] Snow is falling on %d window%s.\n", covered, covered == 1 ? "" : "s");
-    return true;
+    return snowflakes_is_running_in_session();
 }
 
 bool snowflakes_stop_in_session(void)
