@@ -66,6 +66,9 @@ typedef struct { double w, h; } SnowSize;          // CGSize
 static uint64_t g_snow_image;                      // CGImageRef, retained by us
 static double g_snow_image_width;                  // its raster width in pixels
 
+static SnowRect snow_window_bounds(uint64_t layer);   // -bounds as a CGRect
+static double snow_screen_scale(void);
+
 // ============================================================================
 // MARK: - Small helpers
 // ============================================================================
