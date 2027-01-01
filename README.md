@@ -533,3 +533,26 @@ RemoteCall helpers and may destabilize SpringBoard if the script is buggy.
 
 
 </details>
+
+---
+
+## This branch: built-in snowflakes + `.cyplug` plugin bundles
+
+Two additions on top of upstream, both inside `Cyanide/tweaks/`:
+
+- **Snowflakes** — `CAEmitterLayer` snowfall on the Home Screen and the Lock Screen.
+  Applied once over RemoteCall, so it costs nothing per frame. Settings → Tweaks → Snowflakes
+  controls density, flake size, lock screen, and an on/off switch.
+- **`.cyplug` plugin bundles** — QuickLoader gains *Import Plugin Bundle (.cyplug)*.
+  A bundle is a ZIP with `bundle.json` at the top. `kind: "script"` bundles are usable the
+  moment they are imported; `kind: "native"` bundles only store `.m`/`.h` sources and say
+  plainly that Cyanide has to be rebuilt — the importer never executes or compiles native code.
+
+Read `SNOWFLAKES.md` (why the tweak has to be native, how to build, how to use it, what was
+verified) and `PLUGIN-BUNDLE-FORMAT.md` (field table, rules R1–R12, refusal list).
+`apply_snowflakes.py` reproduces every change from a clean upstream tree; `snowflakes-code-changes.diff`
+is the full diff. Other files: `tools/cyplug/cyplug.py` (validate / pack), `tests/plugin-bundle/`,
+`examples/*.cyplug`.
+
+Build: `bash scripts/build_portable.sh` (same xcodebuild arguments as upstream `build.sh`,
+minus the macOS-only `PlistBuddy` and `ditto`).
