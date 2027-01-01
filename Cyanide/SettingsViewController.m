@@ -651,6 +651,7 @@ NSString * const kSettingsSnowflakesEnabled = @"SnowflakesEnabled";
 NSString * const kSettingsSnowflakesDensity = @"SnowflakesDensity";
 NSString * const kSettingsSnowflakesSize = @"SnowflakesSize";
 NSString * const kSettingsSnowflakesOnLockScreen = @"SnowflakesOnLockScreen";
+NSString * const kSettingsSnowflakesColor = @"SnowflakesColor";
 NSString * const kSettingsSwitcherAutoCloseBundles = @"SwitcherAutoCloseBundles";
 NSString * const kSettingsInstallRightAway = @"InstallRightAway";
 NSString * const kSettingsFastLockXLiteEnabled = @"FastLockXLiteEnabled";
@@ -9390,7 +9391,9 @@ static bool settings_apply_snowflakes(NSUserDefaults *d)
         ? [d integerForKey:kSettingsSnowflakesDensity] : SNOWFLAKES_DENSITY_DEFAULT;
     const long sizePercent = [d objectForKey:kSettingsSnowflakesSize]
         ? [d integerForKey:kSettingsSnowflakesSize] : SNOWFLAKES_SIZE_DEFAULT;
-    bool ok = snowflakes_apply_in_session(density, sizePercent,
+    NSString *color = [d stringForKey:kSettingsSnowflakesColor];
+    if (color.length == 0) color = @SNOWFLAKES_COLOR_DEFAULT;
+    bool ok = snowflakes_apply_in_session(density, sizePercent, color.UTF8String,
                                          [d boolForKey:kSettingsSnowflakesOnLockScreen]);
     settings_mark_tweak_applied(kSettingsSnowflakesEnabled, ok && [d boolForKey:kSettingsSnowflakesEnabled]);
     return ok;
@@ -10071,6 +10074,7 @@ static void settings_schedule_live_apply_for_key(NSString *key)
     if ([key isEqualToString:kSettingsSnowflakesEnabled] ||
         [key isEqualToString:kSettingsSnowflakesDensity] ||
         [key isEqualToString:kSettingsSnowflakesSize] ||
+        [key isEqualToString:kSettingsSnowflakesColor] ||
         [key isEqualToString:kSettingsSnowflakesOnLockScreen]) {
         // Snow the settings no longer describe is not what SpringBoard has now.
         settings_mark_tweak_applied(kSettingsSnowflakesEnabled, NO);
@@ -10649,6 +10653,7 @@ void settings_register_defaults(void)
         kSettingsSnowflakesDensity: @(SNOWFLAKES_DENSITY_DEFAULT),
         kSettingsSnowflakesSize: @(SNOWFLAKES_SIZE_DEFAULT),
         kSettingsSnowflakesOnLockScreen: @NO,
+        kSettingsSnowflakesColor: @SNOWFLAKES_COLOR_DEFAULT,
         kSettingsCylinderEffect: @"Cube",
         kSettingsSwitcherAutoCloseBundles: @"",
         kSettingsInstallRightAway: @YES,
@@ -18026,8 +18031,42 @@ static const NSInteger kPasscodePreviewRow = 1;
     ];
 }
 
+// "#RRGGBB", "#RGB" or bare hex as a UIColor; nil when it does not parse.
+static UIColor *settings_color_from_hex(NSString *hex)
+{
+    NSString *text = [[hex ?: @"" stringByTrimmingCharactersInSet:
+                       NSCharacterSet.whitespaceAndNewlineCharacterSet] uppercaseString];
+    if ([text hasPrefix:@"#"]) text = [text substringFromIndex:1];
+    if (text.length == 3)
+        text = [NSString stringWithFormat:@"%c%c%c%c%c%c",
+                [text characterAtIndex:0], [text characterAtIndex:0],
+                [text characterAtIndex:1], [text characterAtIndex:1],
+                [text characterAtIndex:2], [text characterAtIndex:2]];
+    if (text.length != 6) return nil;
+    NSCharacterSet *notHex = [NSCharacterSet characterSetWithCharactersInString:
+                              @"0123456789ABCDEF"].invertedSet;
+    if ([text rangeOfCharacterFromSet:notHex].location != NSNotFound) return nil;
+    unsigned int value = 0;
+    if (![[NSScanner scannerWithString:text] scanHexInt:&value]) return nil;
+    return [UIColor colorWithRed:((value >> 16) & 0xFF) / 255.0
+                           green:((value >> 8) & 0xFF) / 255.0
+                            blue:(value & 0xFF) / 255.0
+                           alpha:1.0];
+}
+
+static NSString *settings_hex_from_color(UIColor *color)
+{
+    CGFloat red = 0, green = 0, blue = 0, alpha = 1;
+    UIColor *base = color ?: UIColor.whiteColor;
+    if (![base getRed:&red green:&green blue:&blue alpha:&alpha]) return nil;
+    return [NSString stringWithFormat:@"#%02X%02X%02X",
+            (unsigned)lround(red * 255.0), (unsigned)lround(green * 255.0), (unsigned)lround(blue * 255.0)];
+}
+
 - (NSArray<NSDictionary *> *)snowflakesRows
 {
+    NSString *color = [NSUserDefaults.standardUserDefaults stringForKey:kSettingsSnowflakesColor];
+    if (color.length == 0) color = @SNOWFLAKES_COLOR_DEFAULT;
     return @[
         @{ @"kind": @"toggle", @"key": kSettingsSnowflakesEnabled, @"title": @"Enable" },
         @{ @"kind": @"slider",
@@ -18046,8 +18085,32 @@ static const NSInteger kPasscodePreviewRow = 1;
            @"step": @10,
            @"unit": @"%",
            @"default": @(SNOWFLAKES_SIZE_DEFAULT) },
+        @{ @"kind": @"color",
+           @"key": kSettingsSnowflakesColor,
+           @"title": @"Flake colour",
+           @"subtitle": color,
+           @"default": @SNOWFLAKES_COLOR_DEFAULT },
         @{ @"kind": @"toggle", @"key": kSettingsSnowflakesOnLockScreen, @"title": @"Also on the Lock Screen" },
+        @{ @"kind": @"info",
+           @"title": @"Colour, density and size apply on the next Run",
+           @"subtitle": @"Pick a colour with the colour well: ice blue by default, white if nothing else is set. A respring drops the snow; Run puts it back with the current settings." },
     ];
+}
+
+// A colour picked with the well is stored the way the tweak reads it and applied
+// on the next run, like the sliders next to it.
+- (void)settingsColorWellChanged:(UIColorWell *)well
+{
+    NSString *key = objc_getAssociatedObject(well, "cyanideSettingsColorKey");
+    NSString *hex = settings_hex_from_color(well.selectedColor);
+    if (key.length == 0 || hex.length == 0) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    [d setObject:hex forKey:key];
+    settings_note_package_configuration_changed(kSettingsSnowflakesEnabled);
+    settings_mark_tweak_applied(kSettingsSnowflakesEnabled, NO);
+    settings_schedule_live_apply_for_key(key);
+    settings_notify_package_queue_changed_async();
+    [well.superview.superview setNeedsLayout];
 }
 
 - (void)presentCylinderPicker
@@ -21617,6 +21680,35 @@ void cyanide_present_contact(UIViewController *host)
                   action:@selector(settingsTextFieldEditingEnded:)
         forControlEvents:UIControlEventEditingDidEnd | UIControlEventEditingDidEndOnExit];
         cell.accessoryView = field;
+        return cell;
+    }
+
+    if ([kind isEqualToString:@"color"]) {
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"settings-color"];
+        if (!cell) {
+            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+                                         reuseIdentifier:@"settings-color"];
+            cell.detailTextLabel.numberOfLines = 0;
+        }
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.contentConfiguration = nil;
+        cell.textLabel.text = row[@"title"];
+        cell.textLabel.textColor = supported ? UIColor.labelColor : UIColor.tertiaryLabelColor;
+        NSString *key = row[@"key"];
+        NSString *hex = [d stringForKey:key];
+        if (hex.length == 0) hex = row[@"default"];
+        cell.detailTextLabel.text = [[hex uppercaseString] stringByAppendingString:@"  ·  tap the well to change it"];
+        cell.detailTextLabel.textColor = supported ? UIColor.secondaryLabelColor : UIColor.tertiaryLabelColor;
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
+        if (@available(iOS 14.0, *)) {
+            UIColorWell *well = [[UIColorWell alloc] initWithFrame:CGRectMake(0, 0, 34, 34)];
+            well.supportsAlpha = NO;
+            well.selectedColor = settings_color_from_hex(hex) ?: UIColor.whiteColor;
+            objc_setAssociatedObject(well, "cyanideSettingsColorKey", key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [well addTarget:self action:@selector(settingsColorWellChanged:)
+                   forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = well;
+        }
         return cell;
     }
 

@@ -443,7 +443,7 @@ static const NSInteger kSecCircleIcons      = SectionCircleIcons;
         Package *snowflakes = [[Package alloc] initWithIdentifier:@"com.darksword.snowflakes"
                                              name:@"Snowflakes"
                                  shortDescription:@"Snow falling over the screen"
-                                  longDescription:@"Snow falls over the Home Screen, and over the Lock Screen if you turn that on. Flakes drift down, sway, spin and fade.\n\nIt is one step: SpringBoard builds a single emitter layer and CoreAnimation's render server animates it, so nothing keeps running and nothing costs anything while the snow falls. A respring takes it away until the next run."
+                                  longDescription:@"Snow falls over the Home Screen, and over the Lock Screen if you turn that on. Flakes drift down, sway and fade in the colour, size and density you set in Settings.\n\nIt is one step: SpringBoard builds a single emitter layer and CoreAnimation's render server animates it, so nothing keeps running and nothing costs anything while the snow falls. A respring takes it away until the next run."
                                           version:@"1.0"
                                            author:@"Cyanide"
                                          category:@"SpringBoard"

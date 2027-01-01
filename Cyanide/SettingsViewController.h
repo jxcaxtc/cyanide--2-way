@@ -159,6 +159,7 @@ extern NSString * const kSettingsCylinderEffect;
 extern NSString * const kSettingsCircleIconsEnabled;
 extern NSString * const kSettingsCircleIconsRoundness;
 extern NSString * const kSettingsSnowflakesEnabled;
+extern NSString * const kSettingsSnowflakesColor;
 extern NSString * const kSettingsSnowflakesDensity;
 extern NSString * const kSettingsSnowflakesSize;
 extern NSString * const kSettingsSnowflakesOnLockScreen;

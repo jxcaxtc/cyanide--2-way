@@ -1961,6 +1961,12 @@ Apple 已在 iOS 27.3 中修复了 Cyanide 所依赖的 Apple 神经网络引擎
 		<string>雪花</string>
 		<key>Import Plugin Bundle (.cyplug)</key>
 		<string>导入插件包（.cyplug）</string>
+		<key>Flake colour</key>
+		<string>雪花颜色</string>
+		<key>Colour, density and size apply on the next Run</key>
+		<string>颜色、密度和大小在下次运行生效</string>
+		<key>Pick a colour with the colour well: ice blue by default, white if nothing else is set. A respring drops the snow; Run puts it back with the current settings.</key>
+		<string>点右侧色盘选颜色：默认冰蓝，没设置过时是白色。注销会带走雪花，重新运行一次就按当前设置再下一遍。</string>
 		<key>Import Plugin Bundle</key>
 		<string>导入插件包</string>
 		<key>Pick a .cyplug file: a ZIP with bundle.json at the top.

@@ -65,6 +65,7 @@ typedef struct { double w, h; } SnowSize;          // CGSize
 
 static uint64_t g_snow_image;                      // CGImageRef, retained by us
 static double g_snow_image_width;                  // its raster width in pixels
+static char g_snow_image_color[16];                // tint the cached image was made with
 
 static SnowRect snow_window_bounds(uint64_t layer);   // -bounds as a CGRect
 static double snow_screen_scale(void);
@@ -204,12 +205,38 @@ static bool snow_window_is_lock(uint64_t window)
 // UIKit's own snowflake, in white. Returns the CGImage (0 when this build has no
 // such symbol, and then there is no snow rather than a wrong-looking one) and
 // hands back the raster width the on-screen size has to be worked out from.
-static uint64_t snow_flake_image(double *widthPx)
+// "#RRGGBB" as a UIColor. Unparsable or missing: plain white, which is what the
+// tweak used before the colour became a setting.
+static uint64_t snow_color_from_hex(const char *hex)
+{
+    double r = 1.0, g = 1.0, b = 1.0, a = 1.0;
+    const char *digits = hex;
+    if (digits && *digits == '#') digits++;
+    unsigned int value = 0;
+    if (digits && strlen(digits) >= 6 && sscanf(digits, "%6x", &value) == 1) {
+        r = ((value >> 16) & 0xFF) / 255.0;
+        g = ((value >> 8) & 0xFF) / 255.0;
+        b = (value & 0xFF) / 255.0;
+    }
+    return r_msg2_main_raw(r_class("UIColor"), "colorWithRed:green:blue:alpha:",
+                           &r, sizeof(r), &g, sizeof(g), &b, sizeof(b), &a, sizeof(a));
+}
+
+static uint64_t snow_flake_image(const char *hex, double *widthPx)
 {
     if (widthPx) *widthPx = 0;
-    if (g_snow_image) {
+    const char *wanted = (hex && *hex) ? hex : "#FFFFFF";
+    if (g_snow_image && strcmp(g_snow_image_color, wanted) == 0) {
         if (widthPx) *widthPx = g_snow_image_width;
         return g_snow_image;
+    }
+    // A new colour means a new tinted raster: the cell and the flake layers
+    // hold the old one, so it has to be released here.
+    if (g_snow_image) {
+        r_dlsym_call(R_TIMEOUT, "CGImageRelease", g_snow_image, 0, 0, 0, 0, 0, 0, 0);
+        g_snow_image = 0;
+        g_snow_image_width = 0;
+        g_snow_image_color[0] = 0;
     }
 
     static const char *const candidates[] = { "snowflake", "cloud.snow", "wind.snow" };
@@ -225,7 +252,7 @@ static uint64_t snow_flake_image(double *widthPx)
         return 0;
     }
 
-    uint64_t white = r_msg2_main(r_class("UIColor"), "whiteColor", 0, 0, 0, 0);
+    uint64_t white = snow_color_from_hex(wanted);
     if (!r_is_objc_ptr(white)) return 0;
     uint64_t mode = 1;    // UIImageRenderingModeAlwaysOriginal: keep the tint
     uint64_t tinted = r_msg2_main_raw(image, "imageWithTintColor:renderingMode:",
@@ -249,6 +276,8 @@ static uint64_t snow_flake_image(double *widthPx)
 
     g_snow_image = cgImage;
     g_snow_image_width = size.w;
+    strncpy(g_snow_image_color, wanted, sizeof(g_snow_image_color) - 1);
+    g_snow_image_color[sizeof(g_snow_image_color) - 1] = 0;
     if (widthPx) *widthPx = size.w;
     return cgImage;
 }
@@ -574,7 +603,7 @@ static uint64_t snow_largest_window(uint64_t *windows, int count)
     return best;
 }
 
-bool snowflakes_apply_in_session(long density, long sizePercent, bool onLockScreen)
+bool snowflakes_apply_in_session(long density, long sizePercent, const char *colorHex, bool onLockScreen)
 {
     if (density < SNOWFLAKES_DENSITY_MIN || density > SNOWFLAKES_DENSITY_MAX)
         density = SNOWFLAKES_DENSITY_DEFAULT;
@@ -582,7 +611,7 @@ bool snowflakes_apply_in_session(long density, long sizePercent, bool onLockScre
         sizePercent = SNOWFLAKES_SIZE_DEFAULT;
 
     double widthPx = 0;
-    uint64_t cgImage = snow_flake_image(&widthPx);
+    uint64_t cgImage = snow_flake_image(colorHex, &widthPx);
     if (!cgImage) {
         log_user("[SNOW] This build has no snowflake symbol, so there is no snow.\n");
         return false;

@@ -20,10 +20,14 @@ enum { SNOWFLAKES_SIZE_MIN = 40, SNOWFLAKES_SIZE_MAX = 200 };
 
 #define SNOWFLAKES_DENSITY_DEFAULT 60
 #define SNOWFLAKES_SIZE_DEFAULT 100
+// Ice blue: white flakes disappear against a bright wallpaper, so the default
+// keeps the snow visible and still looks like snow.
+#define SNOWFLAKES_COLOR_DEFAULT "#BFE9FF"
 
 // Both need an open SpringBoard session, like every other tweak here.
+// `colorHex` is "#RRGGBB" (or "#RGB"); anything unparsable falls back to white.
 // `onLockScreen` adds the same snow to the cover sheet window.
-bool snowflakes_apply_in_session(long density, long sizePercent, bool onLockScreen);
+bool snowflakes_apply_in_session(long density, long sizePercent, const char *colorHex, bool onLockScreen);
 bool snowflakes_stop_in_session(void);
 
 // SpringBoard is going away: forget the handles without touching it. The snow
