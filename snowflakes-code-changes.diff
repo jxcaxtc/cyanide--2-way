@@ -1,0 +1,1514 @@
+diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/installer/PackageCatalog.m clean/Cyanide-terminus-main/Cyanide/installer/PackageCatalog.m
+--- orig/Cyanide-terminus-main/Cyanide/installer/PackageCatalog.m	2026-12-31 22:28:54.000000000 +0800
++++ clean/Cyanide-terminus-main/Cyanide/installer/PackageCatalog.m	2027-01-01 16:50:22.332267460 +0800
+@@ -440,6 +440,21 @@
+                                           isNew:YES];
+         circleIcons.settingsSection = kSecCircleIcons;
+ 
++        Package *snowflakes = [[Package alloc] initWithIdentifier:@"com.darksword.snowflakes"
++                                             name:@"Snowflakes"
++                                 shortDescription:@"Snow falling over the screen"
++                                  longDescription:@"Snow falls over the Home Screen, and over the Lock Screen if you turn that on. Flakes drift down, sway, spin and fade.\n\nIt is one step: SpringBoard builds a single emitter layer and CoreAnimation's render server animates it, so nothing keeps running and nothing costs anything while the snow falls. A respring takes it away until the next run."
++                                          version:@"1.0"
++                                           author:@"Cyanide"
++                                         category:@"SpringBoard"
++                                       symbolName:@"snowflake"
++                                             kind:PackageInstallKindToggle
++                                       enabledKey:kSettingsSnowflakesEnabled
++                                            isNew:YES];
++        // Flakes are bigger and heavier on a Lock Screen that already has a clock
++        // and a date on it, so that half stays off until asked for.
++        snowflakes.settingsSection = NSIntegerMax;
++
+         Package *quickLoader = [[Package alloc] initWithIdentifier:@"com.darksword.quickloader"
+                                            name:@"QuickLoader"
+                                shortDescription:@"Executes custom .js code"
+@@ -626,6 +641,7 @@
+             carrierAlias,
+             cylinder,
+             circleIcons,
++            snowflakes,
+             autoClose,
+             carPlayWithoutSiri,
+             quickLoader,
+diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/Localization-zh-Hans.plist clean/Cyanide-terminus-main/Cyanide/Localization-zh-Hans.plist
+--- orig/Cyanide-terminus-main/Cyanide/Localization-zh-Hans.plist	2026-12-31 22:28:54.000000000 +0800
++++ clean/Cyanide-terminus-main/Cyanide/Localization-zh-Hans.plist	2027-01-01 16:50:22.351267401 +0800
+@@ -1957,6 +1957,24 @@
+ 		<string>数值最大时图标为圆形。数值越低,越接近原本的形状;图标无法比原本更方。更改后请运行 Cyanide。</string>
+ 		<key>Roundness</key>
+ 		<string>圆度</string>
++		<key>Snowflakes</key>
++		<string>雪花</string>
++		<key>Import Plugin Bundle (.cyplug)</key>
++		<string>导入插件包（.cyplug）</string>
++		<key>Import Plugin Bundle</key>
++		<string>导入插件包</string>
++		<key>Bundle Imported</key>
++		<string>插件包已导入</string>
++		<key>Bundle Refused</key>
++		<string>插件包被拒绝</string>
++		<key>Density</key>
++		<string>密度</string>
++		<key>Flake size</key>
++		<string>雪花大小</string>
++		<key>Also on the Lock Screen</key>
++		<string>锁屏也下雪</string>
++		<key>Snow falls over the Home Screen: flakes drift down, sway, spin and fade. It is one layer in SpringBoard, animated by CoreAnimation, so nothing keeps running while it snows. Run Cyanide after changing these; a respring takes the snow away until the next run.</key>
++		<string>雪落在主屏上：雪花飘下、摇摆、旋转、淡出。它就是 SpringBoard 里的一个图层，由 CoreAnimation 驱动，所以下雪期间没有任何东西在跑。改完参数要再 Run 一次 Cyanide；respring 会把雪收走，直到下次 Run。</string>
+ 		<key>No longer part of Cyanide.</key>
+ 		<string>已不再包含在 Cyanide 中。</string>
+ 		<key>Close jinsb if it is open, then respring (or reboot) and reopen Cyanide. jinsb leaves SpringBoard exception handlers behind.</key>
+diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/SettingsViewController.h clean/Cyanide-terminus-main/Cyanide/SettingsViewController.h
+--- orig/Cyanide-terminus-main/Cyanide/SettingsViewController.h	2026-12-31 22:28:54.000000000 +0800
++++ clean/Cyanide-terminus-main/Cyanide/SettingsViewController.h	2027-01-01 16:50:22.268267660 +0800
+@@ -49,6 +49,7 @@
+     SectionCarrierAlias,
+     SectionCylinder,
+     SectionCircleIcons,
++    SectionSnowflakes,
+     SectionCount,
+ };
+ 
+@@ -157,6 +158,10 @@
+ extern NSString * const kSettingsCylinderEffect;
+ extern NSString * const kSettingsCircleIconsEnabled;
+ extern NSString * const kSettingsCircleIconsRoundness;
++extern NSString * const kSettingsSnowflakesEnabled;
++extern NSString * const kSettingsSnowflakesDensity;
++extern NSString * const kSettingsSnowflakesSize;
++extern NSString * const kSettingsSnowflakesOnLockScreen;
+ extern NSString * const kSettingsSwitcherAutoCloseBundles;
+ // Launch Options: Installer toggles apply at once when kernel access is saved.
+ extern NSString * const kSettingsInstallRightAway;
+diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/SettingsViewController.m clean/Cyanide-terminus-main/Cyanide/SettingsViewController.m
+--- orig/Cyanide-terminus-main/Cyanide/SettingsViewController.m	2026-12-31 22:28:54.000000000 +0800
++++ clean/Cyanide-terminus-main/Cyanide/SettingsViewController.m	2027-01-01 16:50:22.347267413 +0800
+@@ -67,6 +67,8 @@
+ #import "tweaks/carrier_alias.h"
+ #import "tweaks/cylinder.h"
+ #import "tweaks/circleicons.h"
++#import "tweaks/snowflakes.h"
++#import "tweaks/plugin_bundle.h"
+ #import "CarrierAliasViewController.h"
+ #import "CylinderEffectsViewController.h"
+ #import "AppPickerViewController.h"
+@@ -645,6 +647,10 @@
+ NSString * const kSettingsCylinderEffect = @"CylinderEffect";
+ NSString * const kSettingsCircleIconsEnabled = @"CircleIconsEnabled";
+ NSString * const kSettingsCircleIconsRoundness = @"CircleIconsRoundness";
++NSString * const kSettingsSnowflakesEnabled = @"SnowflakesEnabled";
++NSString * const kSettingsSnowflakesDensity = @"SnowflakesDensity";
++NSString * const kSettingsSnowflakesSize = @"SnowflakesSize";
++NSString * const kSettingsSnowflakesOnLockScreen = @"SnowflakesOnLockScreen";
+ NSString * const kSettingsSwitcherAutoCloseBundles = @"SwitcherAutoCloseBundles";
+ NSString * const kSettingsInstallRightAway = @"InstallRightAway";
+ NSString * const kSettingsFastLockXLiteEnabled = @"FastLockXLiteEnabled";
+@@ -1181,6 +1187,20 @@
+     return springboardWillDie ? false : circleicons_stop_in_session();
+ }
+ 
++static bool settings_stop_snowflakes_registered(BOOL springboardWillDie)
++{
++    if (springboardWillDie) {
++        snowflakes_forget_remote_state();
++        return false;
++    }
++    return snowflakes_stop_in_session();
++}
++
++static BOOL settings_snowflakes_running(void)
++{
++    return snowflakes_is_running_in_session() ? YES : NO;
++}
++
+ // Bundle IDs from the setting: separated by commas, spaces or new lines.
+ static NSArray<NSString *> *settings_autoclose_bundles(NSUserDefaults *d)
+ {
+@@ -1323,6 +1343,11 @@
+         // BOTH NO: it runs in SpringBoard on its own.
+         { kSettingsCylinderEnabled, "Cylinder", NULL, settings_stop_cylinder_registered, cylinder_forget_remote_state, NULL, NO, NO },
+         { kSettingsCircleIconsEnabled, "Circle Icons", NULL, settings_stop_circleicons_registered, NULL, NULL, NO, NO },
++        // BOTH NO: the layer lives in SpringBoard on its own, animating on the
++        // render server. Closing Cyanide leaves the snow falling; Disable or
++        // Clean Up still find the layer by name and take it off.
++        { kSettingsSnowflakesEnabled, "Snowflakes", NULL, settings_stop_snowflakes_registered,
++          snowflakes_forget_remote_state, settings_snowflakes_running, NO, NO },
+         { kSettingsGravityLiteEnabled, "Gravity Lite", settings_request_gravitylite_stop, settings_stop_gravitylite_registered, gravitylite_forget_remote_state, NULL, YES, YES },
+         // BOTH NO: a theme is applied once and stays in SpringBoard on its own.
+         { kSettingsThemerEnabled, "Themer", NULL, settings_stop_themer_registered, NULL, NULL, NO, NO },
+@@ -1659,6 +1684,7 @@
+             kSettingsCarrierAliasEnabled,
+             kSettingsCylinderEnabled,
+             kSettingsCircleIconsEnabled,
++            kSettingsSnowflakesEnabled,
+             kSettingsSnowBoardLiteEnabled,
+             kSettingsDSDisableAppLibrary,
+             kSettingsDSDisableIconFlyIn,
+@@ -9356,6 +9382,20 @@
+     return ok;
+ }
+ 
++// The defaults are the tweak's own, so a build without a settings page still
++// snows: only the four keys are read here.
++static bool settings_apply_snowflakes(NSUserDefaults *d)
++{
++    const long density = [d objectForKey:kSettingsSnowflakesDensity]
++        ? [d integerForKey:kSettingsSnowflakesDensity] : SNOWFLAKES_DENSITY_DEFAULT;
++    const long sizePercent = [d objectForKey:kSettingsSnowflakesSize]
++        ? [d integerForKey:kSettingsSnowflakesSize] : SNOWFLAKES_SIZE_DEFAULT;
++    bool ok = snowflakes_apply_in_session(density, sizePercent,
++                                         [d boolForKey:kSettingsSnowflakesOnLockScreen]);
++    settings_mark_tweak_applied(kSettingsSnowflakesEnabled, ok && [d boolForKey:kSettingsSnowflakesEnabled]);
++    return ok;
++}
++
+ // After icons were resized, themed or built anew.
+ static bool settings_refit_circleicons(NSUserDefaults *d)
+ {
+@@ -10028,6 +10068,26 @@
+         return;
+     }
+ 
++    if ([key isEqualToString:kSettingsSnowflakesEnabled] ||
++        [key isEqualToString:kSettingsSnowflakesDensity] ||
++        [key isEqualToString:kSettingsSnowflakesSize] ||
++        [key isEqualToString:kSettingsSnowflakesOnLockScreen]) {
++        // Snow the settings no longer describe is not what SpringBoard has now.
++        settings_mark_tweak_applied(kSettingsSnowflakesEnabled, NO);
++        settings_notify_package_queue_changed_async();
++        if (!g_springboard_rc_ready) return;
++        dispatch_async(dispatch_get_global_queue(0, 0), ^{
++            @synchronized (settings_rc_lock()) {
++                if (settings_cleanup_in_progress() || !g_springboard_rc_ready) return;
++                const BOOL on = [d boolForKey:kSettingsSnowflakesEnabled];
++                bool ok = on ? settings_apply_snowflakes(d) : settings_stop_snowflakes_registered(NO);
++                printf("[SETTINGS] live Snowflakes %s result=%d\n", on ? "apply" : "stop", ok);
++            }
++            settings_notify_package_queue_changed_async();
++        });
++        return;
++    }
++
+     if (settings_key_is_carrieralias(key)) {
+         if ([d boolForKey:kSettingsCarrierAliasEnabled] && g_springboard_rc_ready) {
+             dispatch_async(dispatch_get_global_queue(0, 0), ^{
+@@ -10585,6 +10645,10 @@
+         kSettingsCylinderEnabled: @NO,
+         kSettingsCircleIconsEnabled: @NO,
+         kSettingsCircleIconsRoundness: @(CIRCLE_ICONS_ROUNDNESS_MAX),
++        kSettingsSnowflakesEnabled: @NO,
++        kSettingsSnowflakesDensity: @(SNOWFLAKES_DENSITY_DEFAULT),
++        kSettingsSnowflakesSize: @(SNOWFLAKES_SIZE_DEFAULT),
++        kSettingsSnowflakesOnLockScreen: @NO,
+         kSettingsCylinderEffect: @"Cube",
+         kSettingsSwitcherAutoCloseBundles: @"",
+         kSettingsInstallRightAway: @YES,
+@@ -10830,6 +10894,7 @@
+             BOOL runCarrierAlias = settings_enabled_tweak_should_run(d, kSettingsCarrierAliasEnabled, springBoardPendingOnly);
+             BOOL runCylinder = settings_enabled_tweak_should_run(d, kSettingsCylinderEnabled, springBoardPendingOnly);
+             BOOL runCircleIcons = settings_enabled_tweak_should_run(d, kSettingsCircleIconsEnabled, springBoardPendingOnly);
++            BOOL runSnowflakes = settings_enabled_tweak_should_run(d, kSettingsSnowflakesEnabled, springBoardPendingOnly);
+             BOOL runThemer = settings_enabled_tweak_should_run(d, kSettingsThemerEnabled, springBoardPendingOnly);
+             BOOL runSnowBoardLite = settings_enabled_tweak_should_run(d, kSettingsSnowBoardLiteEnabled, springBoardPendingOnly);
+             BOOL runLiveWP = settings_enabled_tweak_should_run(d, kSettingsLiveWPEnabled, springBoardPendingOnly);
+@@ -10864,7 +10929,7 @@
+                 forceSpringBoardRefresh = NO;
+                 if (runCarPlaySiri) resetPowercuff = NO;
+             }
+-            BOOL needsSpringBoardWork = runSBTools || runSBC || runDarkTweaks || runStatBar || runNSBar || runNiceBarLite || runAxonLite || runGravityLite || runLayoutExtras || restoreLayoutExtras || runAppSwitcherGrid || runFloatingDock || runLockedPreviews || relockPreviews || runAutoClose || runCylinder || runCircleIcons || runCarrierAlias || runThemer || runSnowBoardLite || runLiveWP || runStageStrip || runFastLockXLite || runQuickLoader || runRepoTweaks || cleanupDisabledSpringBoardTweaks || undoDarkTweaks;
++            BOOL needsSpringBoardWork = runSBTools || runSBC || runDarkTweaks || runStatBar || runNSBar || runNiceBarLite || runAxonLite || runGravityLite || runLayoutExtras || restoreLayoutExtras || runAppSwitcherGrid || runFloatingDock || runLockedPreviews || relockPreviews || runAutoClose || runCylinder || runCircleIcons || runSnowflakes || runCarrierAlias || runThemer || runSnowBoardLite || runLiveWP || runStageStrip || runFastLockXLite || runQuickLoader || runRepoTweaks || cleanupDisabledSpringBoardTweaks || undoDarkTweaks;
+             BOOL needsSpringBoard = needsSpringBoardWork || forceSpringBoardRefresh;
+             if (oneConnection && needsSpringBoard && runPowercuff && !settings_tweak_needs_apply(kSettingsPowercuffEnabled)) {
+                 runPowercuff = NO;   // a full run; it's still in effect
+@@ -10910,6 +10975,7 @@
+             if (runCarrierAlias) total++;
+             if (runCylinder) total++;
+             if (runCircleIcons) total++;
++            if (runSnowflakes) total++;
+             if (runStageStrip) total++;
+             if (runFastLockXLite) total++;
+             if (runQuickLoader) total++;
+@@ -10935,6 +11001,7 @@
+             if (runCarrierAlias) [enabledTweaks addObject:@"carrier-alias"];
+             if (runCylinder) [enabledTweaks addObject:@"cylinder"];
+             if (runCircleIcons) [enabledTweaks addObject:@"circle icons"];
++            if (runSnowflakes) [enabledTweaks addObject:@"snowflakes"];
+             if (runGravityLite) [enabledTweaks addObject:[NSString stringWithFormat:@"gravity(%ld%%)", (long)[d integerForKey:kSettingsGravityLiteMagnitudePct]]];
+             if (runCarPlaySiri) [enabledTweaks addObject:@"carplay-without-siri"];
+             if (runPowercuff) [enabledTweaks addObject:[NSString stringWithFormat:@"power(%@)", [d stringForKey:kSettingsPowercuffLevel] ?: @"nominal"]];
+@@ -12091,6 +12158,19 @@
+                         runCompletionMessage = sessionLost;
+                         return;
+                     }
++                    // Last: the snow doesn't touch the layout, it just sits on top
++                    // of whatever the steps above finished building.
++                    if (runSnowflakes) {
++                        settings_progress(&step, total, "Letting it snow");
++                        bool ok = settings_apply_snowflakes(d);
++                        printf("[SETTINGS] Snowflakes result=%d\n", ok);
++                        if (!ok) [runWarnings addObject:@"Snowflakes"];
++                    }
++
++                    if ((sessionLost = settings_run_session_lost_locked())) {
++                        runCompletionMessage = sessionLost;
++                        return;
++                    }
+                     // After the layout steps, which rebuild the pages' icons.
+                     if ([d boolForKey:kSettingsDSDoubleTapToLock] &&
+                         settings_tweak_is_applied(kSettingsDSDoubleTapToLock)) {
+@@ -16103,6 +16183,7 @@
+     }
+ 
+     [rows addObject:@{ @"kind": @"button", @"action": @"quickloader-run-js", @"title": @"Select .js File" }];
++    [rows addObject:@{ @"kind": @"button", @"action": @"quickloader-import-bundle", @"title": @"Import Plugin Bundle (.cyplug)" }];
+     [rows addObject:@{ @"kind": @"button", @"action": @"quickloader-open-sources", @"title": @"Browse Sources" }];
+ 
+     if (filename) {
+@@ -17938,6 +18019,30 @@
+     ];
+ }
+ 
++- (NSArray<NSDictionary *> *)snowflakesRows
++{
++    return @[
++        @{ @"kind": @"toggle", @"key": kSettingsSnowflakesEnabled, @"title": @"Enable" },
++        @{ @"kind": @"slider",
++           @"key": kSettingsSnowflakesDensity,
++           @"title": @"Density",
++           @"min": @(SNOWFLAKES_DENSITY_MIN),
++           @"max": @(SNOWFLAKES_DENSITY_MAX),
++           @"step": @5,
++           @"unit": @"%",
++           @"default": @(SNOWFLAKES_DENSITY_DEFAULT) },
++        @{ @"kind": @"slider",
++           @"key": kSettingsSnowflakesSize,
++           @"title": @"Flake size",
++           @"min": @(SNOWFLAKES_SIZE_MIN),
++           @"max": @(SNOWFLAKES_SIZE_MAX),
++           @"step": @10,
++           @"unit": @"%",
++           @"default": @(SNOWFLAKES_SIZE_DEFAULT) },
++        @{ @"kind": @"toggle", @"key": kSettingsSnowflakesOnLockScreen, @"title": @"Also on the Lock Screen" },
++    ];
++}
++
+ - (void)presentCylinderPicker
+ {
+     __weak typeof(self) weakSelf = self;
+@@ -18171,6 +18276,7 @@
+         case SectionCarrierAlias: return self.carrierAliasRows;
+         case SectionCylinder: return self.cylinderRows;
+         case SectionCircleIcons: return self.circleIconsRows;
++        case SectionSnowflakes: return self.snowflakesRows;
+         case SectionLiveWP: return self.liveWPRows;
+         case SectionQuickLoader: return self.quickLoaderRows;
+         case SectionRepoTweaks: return self.repoTweaksRows;
+@@ -18202,6 +18308,7 @@
+         @{ @"title": @"Carrier Alias",      @"icon": @"simcard.2",                           @"color": [UIColor systemGreenColor],  @"section": @(SectionCarrierAlias) },
+         @{ @"title": @"Cylinder",           @"icon": @"cube.transparent",                    @"color": [UIColor systemIndigoColor], @"section": @(SectionCylinder) },
+         @{ @"title": @"Circle Icons",       @"icon": @"circle.grid.3x3.fill",                @"color": [UIColor systemTealColor],   @"section": @(SectionCircleIcons) },
++        @{ @"title": @"Snowflakes",       @"icon": @"snowflake",                          @"color": [UIColor systemTealColor],   @"section": @(SectionSnowflakes) },
+         @{ @"title": @"Location Simulator", @"icon": @"location.fill",                       @"color": [UIColor systemGreenColor],  @"section": @(SectionLocationSim) },
+         @{ @"title": @"SnowBoard Lite",     @"icon": @"square.stack.3d.up.fill",             @"color": [UIColor systemCyanColor],   @"section": @(SectionSnowBoardLite) },
+         @{ @"title": @"LiveWP",             @"icon": @"play.rectangle.fill",                 @"color": [UIColor systemPurpleColor], @"section": @(SectionLiveWP) },
+@@ -18537,6 +18644,10 @@
+     if (s == SectionCircleIcons) {
+         return CyanideLocalized(@"At the highest value icons are circles. Lower values keep more of their usual shape; icons can't be squarer than usual. Run Cyanide after changing it.");
+     }
++
++    if (s == SectionSnowflakes) {
++        return CyanideLocalized(@"Snow falls over the Home Screen: flakes drift down, sway, spin and fade. It is one layer in SpringBoard, animated by CoreAnimation, so nothing keeps running while it snows. Run Cyanide after changing these; a respring takes the snow away until the next run.");
++    }
+     if (s == SectionCarrierAlias) {
+         return @"Shows your own names for your carriers. A name follows the carrier, not the SIM slot, so it stays right when eSIMs trade places. "
+                @"Only the label changes; service and signal are untouched.\n\n"
+@@ -19142,6 +19253,74 @@
+     [self presentViewController:hint animated:YES completion:nil];
+ }
+ 
++
++- (void)presentPluginBundleImporter
++{
++    UIAlertController *hint = [UIAlertController
++        alertControllerWithTitle:@"Import Plugin Bundle"
++                         message:@"Pick a .cyplug file: a ZIP with bundle.json at the top.
++
++"
++                                 @"A script bundle goes straight into QuickLoader and runs on the next Apply Tweaks. "
++                                 @"A native bundle only stores its .m/.h sources — Cyanide builds its tweaks into the app, "
++                                 @"so those have to be compiled before they can run."
++                  preferredStyle:UIAlertControllerStyleAlert];
++    [hint addAction:[UIAlertAction actionWithTitle:@"Continue" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
++        (void)a;
++        NSArray<UTType *> *types = @[
++            UTTypeZIP,
++            [UTType typeWithFilenameExtension:@"cyplug"] ?: UTTypeData,
++        ];
++        UIDocumentPickerViewController *picker =
++            [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
++        settings_set_picker_mode(picker, @"pluginbundle");
++        picker.delegate = self;
++        picker.allowsMultipleSelection = NO;
++        [self presentViewController:picker animated:YES completion:nil];
++    }]];
++    [hint addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
++    [self presentViewController:hint animated:YES completion:nil];
++}
++
++// Extraction and validation run off the main thread; the sandbox copy keeps the
++// security-scoped access the picker callback opened, so the URL stays readable.
++- (void)handlePluginBundleImport:(NSURL *)url
++{
++    __weak typeof(self) weakSelf = self;
++    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
++        NSError *error = nil;
++        NSDictionary *info = nil;
++        BOOL ok = plugin_bundle_import(url, &info, &error);
++        dispatch_async(dispatch_get_main_queue(), ^{
++            __strong typeof(weakSelf) strongSelf = weakSelf;
++            if (!strongSelf) return;
++            [strongSelf.tableView reloadData];
++            NSString *message = nil;
++            if (!ok) {
++                message = error.localizedDescription ?: @"The bundle could not be imported.";
++            } else if ([info[@"needsBuild"] boolValue]) {
++                message = [NSString stringWithFormat:
++                           @"%@ %@ is stored in Documents/PluginBundles/%@.
++
++"
++                           @"Its sources are not compiled and nothing is running: Cyanide's tweaks are built into the app. "
++                           @"Rebuild with SNOWFLAKES.md (or scripts/build_portable.sh) to get it in.",
++                           info[@"name"], info[@"version"], info[@"id"]];
++            } else {
++                message = [NSString stringWithFormat:
++                           @"%@ %@ is loaded into QuickLoader. Run Apply Tweaks to use it.",
++                           info[@"name"], info[@"version"]];
++            }
++            UIAlertController *ac = [UIAlertController
++                alertControllerWithTitle:(ok ? @"Bundle Imported" : @"Bundle Refused")
++                                 message:message
++                          preferredStyle:UIAlertControllerStyleAlert];
++            [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
++            [strongSelf presentViewController:ac animated:YES completion:nil];
++        });
++    });
++}
++
+ - (void)presentPasscodeBackupExporter
+ {
+     NSUInteger backups = settings_passcode_theme_backup_count();
+@@ -20132,6 +20311,11 @@
+     }
+ 
+ 
++    if ([mode isEqualToString:@"pluginbundle"]) {
++        [self handlePluginBundleImport:url];
++        return;
++    }
++
+     // =========================================================================
+     // QuickLoader (JS text filter)
+     // =========================================================================
+@@ -23625,6 +23809,9 @@
+             dp.delegate = self;
+             [self presentViewController:dp animated:YES completion:nil];
+             return;
++        } else if ([action isEqualToString:@"quickloader-import-bundle"]) {
++            [self presentPluginBundleImporter];
++            return;
+         } else if ([action isEqualToString:@"quickloader-open-sources"]) {
+             [self selectBottomTabNamed:@"Sources"];
+             return;
+diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.h clean/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.h
+--- orig/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.h	1970-01-01 07:30:00.000000000 +0730
++++ clean/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.h	2027-01-01 16:50:22.202267866 +0800
+@@ -0,0 +1,44 @@
++//
++//  plugin_bundle.h
++//  Cyanide
++//
++//  Plugin bundles: one .cyplug (a plain ZIP) picked from Files, validated
++//  against the rules in PLUGIN-BUNDLE-FORMAT.md, and imported locally.
++//
++//  Two kinds, and only one of them can run on this device:
++//
++//    "script"  main.js goes into the QuickLoader slot through
++//              quickloader_save_repo_tweak(), so it runs immediately.
++//    "native"  src/*.m and src/*.h are stored for a rebuild of the App. They are
++//              never compiled or loaded here: iOS has no compiler, and a
++//              compiled tweak would need this App's entitlements anyway. The
++//              import records the bundle and tells the user to rebuild.
++//
++
++#ifndef plugin_bundle_h
++#define plugin_bundle_h
++
++#import <Foundation/Foundation.h>
++
++// Refused before anything is written. Small on purpose: a plugin is text.
++extern const uint64_t kPluginBundleMaxArchiveBytes;   // compressed .cyplug
++extern const NSUInteger kPluginBundleMaxEntryCount;    // files in one bundle
++extern const NSUInteger kPluginBundleMaxScriptBytes;   // main.js
++extern const NSUInteger kPluginBundleMaxSourceBytes;   // one src/*.m|.h
++
++// Extracts, validates and registers one bundle. Must run off the main thread.
++// On success returns YES and, when outInfo is not NULL, a summary:
++//   { id, name, version, kind, path, needsBuild, installed }
++// `installed` is NO for a native bundle: nothing was applied, a rebuild is owed.
++BOOL plugin_bundle_import(NSURL *archiveURL,
++                          NSDictionary * _Nullable * _Nullable outInfo,
++                          NSError **error);
++
++// Registered bundles, newest first. Each: { id, name, version, kind, path, date }.
++NSArray<NSDictionary *> *plugin_bundle_installed(void);
++
++// Unregisters and deletes one bundle by id (its QuickLoader slot is cleared
++// separately by the caller when it was the active script). NO when not found.
++BOOL plugin_bundle_remove(NSString *bundleID);
++
++#endif /* plugin_bundle_h */
+diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.m clean/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.m
+--- orig/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.m	1970-01-01 07:30:00.000000000 +0730
++++ clean/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.m	2027-01-01 16:50:22.206267853 +0800
+@@ -0,0 +1,548 @@
++//
++//  plugin_bundle.m
++//  Cyanide
++//
++//  See plugin_bundle.h and PLUGIN-BUNDLE-FORMAT.md. Every rule here is one of
++//  the rules written down there; if this file and that document disagree, the
++//  document is right and this file is the bug.
++//
++//  Order matters: budget, extract, then validate, then (script only) hand the
++//  entry to QuickLoader, then move the staged tree into place. Nothing the
++//  bundle says can make us run native code: the "native" branch only stores
++//  files and records that a rebuild is owed.
++//
++
++#import "plugin_bundle.h"
++
++#import "QuickLoader.h"
++#import "../SBLArchiveExtractor.h"
++#import "../LogTextView.h"
++
++#import <CommonCrypto/CommonDigest.h>
++
++const uint64_t kPluginBundleMaxArchiveBytes = 8ull * 1024 * 1024;
++const NSUInteger kPluginBundleMaxEntryCount = 256;
++const NSUInteger kPluginBundleMaxScriptBytes = 512 * 1024;
++const NSUInteger kPluginBundleMaxSourceBytes = 512 * 1024;
++
++static NSString * const kPluginBundleErrorDomain = @"CyanidePluginBundle";
++static NSString * const kPluginBundleRegistryKey = @"PluginBundlesRegistry";
++static NSString * const kPluginBundleManifestName = @"bundle.json";
++enum { kPluginBundleMaxDepth = 4, kPluginBundleMaxIDLength = 96, kPluginBundleMaxNameLength = 48 };
++
++// Files a bundle may never carry: compiled code cannot be loaded by this App
++// (no compiler, no matching entitlements), and a signed binary from elsewhere
++// is exactly the thing an "import" must not pretend to install.
++static BOOL pb_forbidden_extension(NSString *ext)
++{
++    static NSSet<NSString *> *bad;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
++        bad = [NSSet setWithArray:@[
++            @"dylib", @"so", @"a", @"o", @"framework", @"deb", @"ipa", @"app",
++            @"xcarchive", @"dsym", @"macho", @"arm64", @"arm64e", @"bundle", @"plist",
++        ]];
++    });
++    return [bad containsObject:ext.lowercaseString];
++}
++
++static void pb_fail(NSError **error, NSInteger code, NSString *format, ...)
++{
++    if (!error) return;
++    va_list args;
++    va_start(args, format);
++    NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
++    va_end(args);
++    *error = [NSError errorWithDomain:kPluginBundleErrorDomain
++                                 code:code
++                             userInfo:@{ NSLocalizedDescriptionKey: message }];
++}
++
++static NSString *pb_documents(void)
++{
++    return [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
++}
++
++static NSString *pb_bundles_root(void)
++{
++    return [pb_documents() stringByAppendingPathComponent:@"PluginBundles"];
++}
++
++// Trimmed string, or nil when the value is not a usable string of that size.
++static NSString *pb_string(id value, NSUInteger maxLength, BOOL allowEmpty)
++{
++    if (![value isKindOfClass:NSString.class]) return nil;
++    NSString *trimmed = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
++    if (!allowEmpty && trimmed.length == 0) return nil;
++    if (trimmed.length > maxLength) return nil;
++    return trimmed;
++}
++
++static BOOL pb_ascii_alnum(unichar c)
++{
++    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
++}
++
++// Reverse-DNS: at least two labels of [a-z0-9-], each starting and ending with
++// a letter or digit, lower case only. Deliberately narrow: the id is a path
++// component and a UserDefaults dictionary key.
++static BOOL pb_id_valid(NSString *bundleID)
++{
++    if (bundleID.length < 3 || bundleID.length > kPluginBundleMaxIDLength) return NO;
++    NSArray<NSString *> *labels = [bundleID componentsSeparatedByString:@"."];
++    if (labels.count < 2) return NO;
++    for (NSString *label in labels) {
++        if (label.length == 0 || label.length > 32) return NO;
++        unichar first = [label characterAtIndex:0];
++        unichar last = [label characterAtIndex:label.length - 1];
++        if (!((first >= 'a' && first <= 'z') || (first >= '0' && first <= '9'))) return NO;
++        if (!((last >= 'a' && last <= 'z') || (last >= '0' && last <= '9'))) return NO;
++        for (NSUInteger i = 0; i < label.length; i++) {
++            unichar c = [label characterAtIndex:i];
++            if (!(pb_ascii_alnum(c) || c == '-')) return NO;
++        }
++    }
++    return YES;
++}
++
++// MAJOR.MINOR or MAJOR.MINOR.PATCH, digits only.
++static BOOL pb_version_valid(NSString *version)
++{
++    if (version.length == 0 || version.length > 24) return NO;
++    NSArray<NSString *> *parts = [version componentsSeparatedByString:@"."];
++    if (parts.count < 2 || parts.count > 3) return NO;
++    for (NSString *part in parts) {
++        if (part.length == 0 || part.length > 6) return NO;
++        for (NSUInteger i = 0; i < part.length; i++) {
++            unichar c = [part characterAtIndex:i];
++            if (c < '0' || c > '9') return NO;
++        }
++    }
++    return YES;
++}
++
++// Relative, single-component-safe path: no scheme, no "..", no leading "/", no
++// empty components, no characters that need escaping on this filesystem.
++static BOOL pb_relative_path_valid(NSString *path)
++{
++    if (path.length == 0 || path.length > 160) return NO;
++    if ([path hasPrefix:@"/"] || [path containsString:@"\\"] || [path containsString:@":"]) return NO;
++    for (NSString *component in [path componentsSeparatedByString:@"/"]) {
++        if (component.length == 0 || [component isEqualToString:@"."] || [component isEqualToString:@".."]) return NO;
++        if (component.length > 96) return NO;
++        for (NSUInteger i = 0; i < component.length; i++) {
++            unichar c = [component characterAtIndex:i];
++            BOOL ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
++                      c == '.' || c == '_' || c == '-';
++            if (!ok) return NO;
++        }
++    }
++    return YES;
++}
++
++static NSString *pb_sha256(NSData *data)
++{
++    if (!data) return nil;
++    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
++    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
++    NSMutableString *hex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
++    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", digest[i]];
++    return hex;
++}
++
++#pragma mark - Registry
++
++NSArray<NSDictionary *> *plugin_bundle_installed(void)
++{
++    id stored = [[NSUserDefaults standardUserDefaults] objectForKey:kPluginBundleRegistryKey];
++    if (![stored isKindOfClass:NSArray.class]) return @[];
++    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
++    for (id item in (NSArray *)stored) {
++        if ([item isKindOfClass:NSDictionary.class]) [out addObject:item];
++    }
++    return out;
++}
++
++static BOOL pb_registry_write(NSArray<NSDictionary *> *entries)
++{
++    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
++    [d setObject:entries forKey:kPluginBundleRegistryKey];
++    return [d synchronize];
++}
++
++static NSDictionary *pb_registry_entry(NSString *bundleID)
++{
++    for (NSDictionary *entry in plugin_bundle_installed()) {
++        if ([entry[@"id"] isEqualToString:bundleID]) return entry;
++    }
++    return nil;
++}
++
++BOOL plugin_bundle_remove(NSString *bundleID)
++{
++    NSString *safeID = pb_string(bundleID, kPluginBundleMaxIDLength, NO);
++    if (!safeID) return NO;
++    NSMutableArray<NSDictionary *> *kept = [NSMutableArray array];
++    NSDictionary *found = nil;
++    for (NSDictionary *entry in plugin_bundle_installed()) {
++        if ([entry[@"id"] isEqualToString:safeID]) found = entry;
++        else [kept addObject:entry];
++    }
++    if (!found) return NO;
++    NSString *path = found[@"path"];
++    if ([path isKindOfClass:NSString.class] && [path hasPrefix:pb_bundles_root()]) {
++        [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
++    }
++    pb_registry_write(kept);
++    return YES;
++}
++
++#pragma mark - Validation
++
++// Every file under the staged tree: path rules, symlinks, count and depth. The
++// extractor already refuses traversal at the ZIP layer; this is the second
++// opinion, and the one that also covers a folder-shaped bundle.
++static BOOL pb_check_tree(NSString *root, NSString **manifestPath, NSError **error)
++{
++    NSFileManager *fm = [NSFileManager defaultManager];
++    NSURL *base = [NSURL fileURLWithPath:root isDirectory:YES];
++    NSDirectoryEnumerator<NSURL *> *walk = [fm enumeratorAtURL:base
++                                    includingPropertiesForKeys:@[ NSURLIsSymbolicLinkKey, NSURLFileSizeKey, NSURLIsDirectoryKey ]
++                                                       options:0
++                                                  errorHandler:^BOOL(NSURL *url, NSError *walkError) {
++        (void)url; (void)walkError;
++        return NO;
++    }];
++
++    NSUInteger files = 0;
++    for (NSURL *item in walk) {
++        NSString *absolute = item.path;
++        NSString *relative = nil;
++        if (absolute.length > root.length && [absolute hasPrefix:root]) {
++            relative = [absolute substringFromIndex:root.length];
++            while ([relative hasPrefix:@"/"]) relative = [relative substringFromIndex:1];
++        }
++        if (relative.length == 0) continue;
++
++        NSDictionary *values = [item resourceValuesForKeys:@[ NSURLIsSymbolicLinkKey, NSURLIsDirectoryKey, NSURLFileSizeKey ]
++                                                     error:NULL];
++        if ([values[NSURLIsSymbolicLinkKey] boolValue]) {
++            pb_fail(error, 21, @"%@ is a symbolic link; bundles may not link out of themselves.", relative);
++            return NO;
++        }
++        BOOL isDirectory = [values[NSURLIsDirectoryKey] boolValue];
++        if (relative.pathComponents.count > kPluginBundleMaxDepth) {
++            pb_fail(error, 22, @"%@ is nested deeper than %d folders.", relative, kPluginBundleMaxDepth);
++            return NO;
++        }
++        if (!pb_relative_path_valid(relative)) {
++            pb_fail(error, 23, @"%@ is not a plain relative path (letters, digits, dot, dash and underscore only).", relative);
++            return NO;
++        }
++        if (isDirectory) continue;
++
++        files++;
++        if (files > kPluginBundleMaxEntryCount) {
++            pb_fail(error, 24, @"A bundle may hold at most %lu files.", (unsigned long)kPluginBundleMaxEntryCount);
++            return NO;
++        }
++        if (pb_forbidden_extension(relative.pathExtension)) {
++            pb_fail(error, 25,
++                    @"%@ is compiled code. This App cannot load a binary it did not build itself: "
++                    @"a tweak has to be compiled into Cyanide, so ship .m/.h sources and rebuild.",
++                    relative.lastPathComponent);
++            return NO;
++        }
++        unsigned long long size = [values[NSURLFileSizeKey] unsignedLongLongValue];
++        if (size == 0) {
++            pb_fail(error, 26, @"%@ is empty.", relative);
++            return NO;
++        }
++        BOOL isScript = [relative.lastPathComponent isEqualToString:@"main.js"];
++        unsigned long long cap = isScript ? kPluginBundleMaxScriptBytes : 2ull * 1024 * 1024;
++        if (size > cap) {
++            pb_fail(error, 27, @"%@ is %llu bytes; the limit for that file is %llu.", relative, size, cap);
++            return NO;
++        }
++    }
++
++    // bundle.json sits at the root, or inside the single folder a zip made by
++    // "Compress" on a folder always carries.
++    NSString *candidate = [root stringByAppendingPathComponent:kPluginBundleManifestName];
++    if ([fm fileExistsAtPath:candidate]) {
++        if (manifestPath) *manifestPath = candidate;
++        return YES;
++    }
++    NSArray<NSString *> *children = [fm contentsOfDirectoryAtPath:root error:NULL];
++    if (children.count == 1) {
++        NSString *only = children.firstObject;
++        BOOL isDir = NO;
++        if ([fm fileExistsAtPath:[root stringByAppendingPathComponent:only] isDirectory:&isDir] && isDir) {
++            NSString *nested = [[root stringByAppendingPathComponent:only]
++                                stringByAppendingPathComponent:kPluginBundleManifestName];
++            if ([fm fileExistsAtPath:nested]) {
++                if (manifestPath) *manifestPath = nested;
++                return YES;
++            }
++        }
++    }
++    pb_fail(error, 20, @"No %@ at the top of the archive. Every bundle starts with one.",
++            kPluginBundleManifestName);
++    return NO;
++}
++
++static BOOL pb_manifest_valid(NSDictionary *manifest, NSString *root, NSString **entryOut, NSError **error)
++{
++    NSNumber *spec = [manifest[@"spec"] isKindOfClass:NSNumber.class] ? manifest[@"spec"] : nil;
++    if (!spec || spec.integerValue != 1) {
++        pb_fail(error, 30, @"bundle.json needs \"spec\": 1 (this App reads format 1 only).");
++        return NO;
++    }
++    NSString *bundleID = pb_string(manifest[@"id"], kPluginBundleMaxIDLength, NO);
++    if (!bundleID || !pb_id_valid(bundleID)) {
++        pb_fail(error, 31, @"bundle.json needs a lower-case reverse-DNS \"id\", e.g. \"com.you.snow\".");
++        return NO;
++    }
++    if (!pb_string(manifest[@"name"], kPluginBundleMaxNameLength, NO)) {
++        pb_fail(error, 32, @"bundle.json needs a \"name\" of 1-%lu characters.", (unsigned long)kPluginBundleMaxNameLength);
++        return NO;
++    }
++    NSString *version = pb_string(manifest[@"version"], 24, NO);
++    if (!version || !pb_version_valid(version)) {
++        pb_fail(error, 33, @"bundle.json needs a \"version\" like 1.0 or 1.2.3.");
++        return NO;
++    }
++    NSString *kind = pb_string(manifest[@"kind"], 16, NO);
++    if (![kind isEqualToString:@"script"] && ![kind isEqualToString:@"native"]) {
++        pb_fail(error, 34, @"\"kind\" must be \"script\" or \"native\".");
++        return NO;
++    }
++
++    if ([kind isEqualToString:@"script"]) {
++        NSString *entry = pb_string(manifest[@"entry"], 160, NO) ?: @"main.js";
++        if (!pb_relative_path_valid(entry) || ![entry.pathExtension.lowercaseString isEqualToString:@"js"]) {
++            pb_fail(error, 35, @"\"entry\" must be a relative .js path inside the bundle.");
++            return NO;
++        }
++        NSString *absolute = [root stringByAppendingPathComponent:entry];
++        if (![[NSFileManager defaultManager] fileExistsAtPath:absolute]) {
++            pb_fail(error, 36, @"\"entry\" points at %@, which the archive does not contain.", entry);
++            return NO;
++        }
++        if (entryOut) *entryOut = entry;
++    }
++
++    // Optional declared hashes: when present they are mandatory for the files
++    // they name, and anything else in the archive is refused (strict mode).
++    id declared = manifest[@"files"];
++    if (declared != nil) {
++        if (![declared isKindOfClass:NSArray.class]) {
++            pb_fail(error, 37, @"\"files\" must be an array of { \"path\", \"sha256\" }.");
++            return NO;
++        }
++        NSMutableSet<NSString *> *listed = [NSMutableSet set];
++        for (id item in (NSArray *)declared) {
++            if (![item isKindOfClass:NSDictionary.class]) {
++                pb_fail(error, 38, @"\"files\" holds something that is not an object.");
++                return NO;
++            }
++            NSString *path = pb_string(item[@"path"], 160, NO);
++            NSString *hash = pb_string(item[@"sha256"], 64, NO);
++            if (!path || !pb_relative_path_valid(path) || hash.length != 64) {
++                pb_fail(error, 39, @"Each \"files\" entry needs a relative \"path\" and a 64-character \"sha256\".");
++                return NO;
++            }
++            NSString *absolute = [root stringByAppendingPathComponent:path];
++            NSData *data = [NSData dataWithContentsOfFile:absolute];
++            if (!data) {
++                pb_fail(error, 40, @"\"files\" lists %@, which the archive does not contain.", path);
++                return NO;
++            }
++            NSString *actual = pb_sha256(data);
++            if (![actual isEqualToString:hash.lowercaseString]) {
++                pb_fail(error, 41, @"%@ does not match its declared sha256 (%@ != %@).", path, actual, hash.lowercaseString);
++                return NO;
++            }
++            [listed addObject:path];
++        }
++        [listed addObject:kPluginBundleManifestName];
++        NSFileManager *fm = [NSFileManager defaultManager];
++        NSURL *base = [NSURL fileURLWithPath:root isDirectory:YES];
++        for (NSURL *item in [fm enumeratorAtURL:base includingPropertiesForKeys:nil options:0 errorHandler:nil]) {
++            NSString *relative = item.path.length > root.length ? [item.path substringFromIndex:root.length] : @"";
++            while ([relative hasPrefix:@"/"]) relative = [relative substringFromIndex:1];
++            if (relative.length == 0) continue;
++            BOOL isDir = NO;
++            if ([fm fileExistsAtPath:item.path isDirectory:&isDir] && isDir) continue;
++            if (![listed containsObject:relative]) {
++                pb_fail(error, 42, @"%@ is not listed in \"files\"; a bundle with declared hashes may not carry extras.", relative);
++                return NO;
++            }
++        }
++    }
++    return YES;
++}
++
++#pragma mark - Import
++
++BOOL plugin_bundle_import(NSURL *archiveURL, NSDictionary **outInfo, NSError **error)
++{
++    if (outInfo) *outInfo = nil;
++    if (!archiveURL || !archiveURL.isFileURL) {
++        pb_fail(error, 10, @"Pick a local .cyplug file.");
++        return NO;
++    }
++    NSString *extension = archiveURL.pathExtension.lowercaseString;
++    if (![extension isEqualToString:@"cyplug"] && ![extension isEqualToString:@"zip"]) {
++        pb_fail(error, 11, @"Only .cyplug (or .zip) bundles can be imported.");
++        return NO;
++    }
++    NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:archiveURL.path error:NULL];
++    unsigned long long archiveBytes = [attributes[NSFileSize] unsignedLongLongValue];
++    if (archiveBytes == 0) {
++        pb_fail(error, 12, @"The selected file is empty.");
++        return NO;
++    }
++    if (archiveBytes > kPluginBundleMaxArchiveBytes) {
++        pb_fail(error, 13, @"The bundle is %llu bytes; the limit is %llu.", archiveBytes, kPluginBundleMaxArchiveBytes);
++        return NO;
++    }
++
++    NSString *root = pb_bundles_root();
++    NSFileManager *fm = [NSFileManager defaultManager];
++    NSError *ioError = nil;
++    if (![fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:&ioError]) {
++        pb_fail(error, 14, @"Could not create %@: %@", root, ioError.localizedDescription);
++        return NO;
++    }
++
++    // The extractor owns this directory and removes it on failure.
++    NSString *staging = [root stringByAppendingPathComponent:
++                         [NSString stringWithFormat:@".import-%@", NSUUID.UUID.UUIDString]];
++    NSError *extractError = nil;
++    if (!SBLExtractArchiveToDirectory(archiveURL, staging, &extractError)) {
++        pb_fail(error, 15, @"The archive could not be read: %@",
++                extractError.localizedDescription ?: @"not a ZIP Cyanide understands");
++        return NO;
++    }
++
++    NSError *failure = nil;
++    NSString *manifestPath = nil;
++    NSString *entryPath = nil;
++    NSDictionary *manifest = nil;
++    NSString *contentRoot = nil;
++    NSString *bundleID = nil;
++    NSString *kind = nil;
++    BOOL isScript = NO;
++    NSString *script = nil;
++
++    if (!pb_check_tree(staging, &manifestPath, &failure)) goto refuse;
++    NSData *manifestData = [NSData dataWithContentsOfFile:manifestPath];
++    if (!manifestData || manifestData.length > 64 * 1024) {
++        pb_fail(&failure, 19, @"bundle.json is missing or larger than 64 KiB.");
++        goto refuse;
++    }
++    id parsed = [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:NULL];
++    if (![parsed isKindOfClass:NSDictionary.class]) {
++        pb_fail(&failure, 18, @"bundle.json is not a JSON object.");
++        goto refuse;
++    }
++    manifest = (NSDictionary *)parsed;
++
++    // Validation runs against the folder that actually holds the manifest.
++    contentRoot = manifestPath.stringByDeletingLastPathComponent;
++    if (!pb_manifest_valid(manifest, contentRoot, &entryPath, &failure)) goto refuse;
++
++    bundleID = pb_string(manifest[@"id"], kPluginBundleMaxIDLength, NO);
++    kind = pb_string(manifest[@"kind"], 16, NO);
++    isScript = [kind isEqualToString:@"script"];
++
++    // Installing over a different bundle with the same id is a decision, not a
++    // side effect: it needs "replace": true in the manifest.
++    NSDictionary *existing = pb_registry_entry(bundleID);
++    if (existing && ![(NSNumber *)manifest[@"replace"] boolValue]) {
++        pb_fail(&failure, 43,
++                @"%@ %@ is already installed. Give the new one another id, or set \"replace\": true.",
++                manifest[@"name"], existing[@"version"] ?: @"?");
++        goto refuse;
++    }
++
++    // A script is read and handed over before the tree moves, so a bad script
++    // leaves nothing behind.
++    if (isScript) {
++        NSData *scriptData = [NSData dataWithContentsOfFile:[contentRoot stringByAppendingPathComponent:entryPath]];
++        if (!scriptData || scriptData.length > kPluginBundleMaxScriptBytes) {
++            pb_fail(&failure, 44, @"%@ could not be read or is larger than %lu KiB.",
++                    entryPath, (unsigned long)(kPluginBundleMaxScriptBytes / 1024));
++            goto refuse;
++        }
++        script = [[NSString alloc] initWithData:scriptData encoding:NSUTF8StringEncoding];
++        if (script.length == 0) {
++            pb_fail(&failure, 45, @"%@ is not UTF-8 text.", entryPath);
++            goto refuse;
++        }
++    }
++
++    NSString *destination = [root stringByAppendingPathComponent:bundleID];
++    if ([fm fileExistsAtPath:destination]) {
++        [fm removeItemAtPath:destination error:NULL];
++    }
++    if (![fm moveItemAtPath:contentRoot toPath:destination error:&ioError]) {
++        pb_fail(&failure, 46, @"Could not install into %@: %@", destination, ioError.localizedDescription);
++        goto refuse;
++    }
++    [fm removeItemAtPath:staging error:NULL];
++
++    NSMutableArray<NSDictionary *> *registry = [NSMutableArray array];
++    for (NSDictionary *entry in plugin_bundle_installed()) {
++        if (![entry[@"id"] isEqualToString:bundleID]) [registry addObject:entry];
++    }
++    NSMutableDictionary *record = [@{
++        @"id": bundleID,
++        @"name": manifest[@"name"],
++        @"version": manifest[@"version"],
++        @"kind": kind,
++        @"path": destination,
++        @"date": @([[NSDate date] timeIntervalSince1970]),
++    } mutableCopy];
++    if (manifest[@"author"]) record[@"author"] = manifest[@"author"];
++    [registry insertObject:record atIndex:0];
++    pb_registry_write(registry);
++
++    if (isScript) {
++        // Same slot QuickLoader uses for a picked .js or a repo tweak, so the
++        // bundle runs with the existing Apply Tweaks flow and its parameters
++        // come from the //@param: lines like any other script.
++        NSString *owner = [NSString stringWithFormat:@"bundle://%@", bundleID];
++        if (!quickloader_save_repo_tweak(owner, bundleID, manifest[@"name"], script, @{})) {
++            plugin_bundle_remove(bundleID);
++            pb_fail(&failure, 47, @"QuickLoader refused the script (it may be empty).");
++            goto refuse;
++        }
++        log_user("[BUNDLE] %s %s installed as a script; Run Apply Tweaks to use it.\n",
++                 [manifest[@"name"] UTF8String], [manifest[@"version"] UTF8String]);
++    } else {
++        log_user("[BUNDLE] %s %s stored as native sources in %s - not compiled, not loaded.\n",
++                 [manifest[@"name"] UTF8String], [manifest[@"version"] UTF8String],
++                 destination.UTF8String);
++    }
++
++    if (outInfo) {
++        *outInfo = @{
++            @"id": bundleID,
++            @"name": manifest[@"name"],
++            @"version": manifest[@"version"],
++            @"kind": kind,
++            @"path": destination,
++            @"needsBuild": @(!isScript),
++            @"installed": @(isScript),
++        };
++    }
++    return YES;
++
++refuse:
++    if (failure && error) *error = failure;
++    else if (error) pb_fail(error, 99, @"The bundle was refused.");
++    [fm removeItemAtPath:staging error:NULL];
++    return NO;
++}
+diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.h clean/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.h
+--- orig/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.h	1970-01-01 07:30:00.000000000 +0730
++++ clean/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.h	2027-01-01 16:50:22.192267897 +0800
+@@ -0,0 +1,36 @@
++//
++//  snowflakes.h
++//  Cyanide
++//
++//  Snow falling over the screen: one CAEmitterLayer per window, added to the
++//  window's own layer above everything else it draws. Nothing runs afterwards:
++//  CoreAnimation's render server animates the flakes, so the tweak costs no
++//  RemoteCall round trips once applied. A respring drops it, like the rest.
++//
++
++#ifndef snowflakes_h
++#define snowflakes_h
++
++#import <stdbool.h>
++
++// How many flakes a second, in percent of the shipped amount (10 to 100).
++enum { SNOWFLAKES_DENSITY_MIN = 10, SNOWFLAKES_DENSITY_MAX = 100 };
++// The widest flake, in percent of its usual size (40 to 200).
++enum { SNOWFLAKES_SIZE_MIN = 40, SNOWFLAKES_SIZE_MAX = 200 };
++
++#define SNOWFLAKES_DENSITY_DEFAULT 60
++#define SNOWFLAKES_SIZE_DEFAULT 100
++
++// Both need an open SpringBoard session, like every other tweak here.
++// `onLockScreen` adds the same snow to the cover sheet window.
++bool snowflakes_apply_in_session(long density, long sizePercent, bool onLockScreen);
++bool snowflakes_stop_in_session(void);
++
++// SpringBoard is going away: forget the handles without touching it. The snow
++// itself goes with the process.
++void snowflakes_forget_remote_state(void);
++
++// Whether a window that is up right now still carries the layer.
++bool snowflakes_is_running_in_session(void);
++
++#endif /* snowflakes_h */
+diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.m clean/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.m
+--- orig/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.m	1970-01-01 07:30:00.000000000 +0730
++++ clean/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.m	2027-01-01 16:50:22.197267881 +0800
+@@ -0,0 +1,448 @@
++//
++//  snowflakes.m
++//  Cyanide
++//
++//  See snowflakes.h.
++//
++//  How it works, and why it is done this way:
++//
++//  A tweak here never draws anything itself -- it asks SpringBoard, over
++//  RemoteCall, to build objects that SpringBoard then animates. Snow is a
++//  CAEmitterLayer with one CAEmitterCell: CoreAnimation's render server moves
++//  the flakes from then on, so the whole effect costs a couple of dozen
++//  round trips once and nothing while it runs. That matters: every r_msg_main
++//  hop is ~23 RemoteCall round trips (see remote_objc.h), and a live loop that
++//  steps flakes one frame at a time would cost far more than the phone has.
++//
++//  The flake is not drawn either. UIKit already ships one: SF Symbol
++//  "snowflake", tinted white with -imageWithTintColor:renderingMode:, and its
++//  CGImage handed to the cell. Drawing our own would mean CGContext /
++//  UIBezierPath work in SpringBoard, and every CG function that takes a struct
++//  (CGContextFillEllipseInRect, and so on) is unreachable from here: r_dlsym_call
++//  only fills x0-x7, so anything passed in FP registers (a CGRect is four
++//  doubles) cannot be passed. Struct and float arguments only survive on the
++//  r_msg2_main_raw path, which goes through NSInvocation and therefore honours
++//  the ABI. Everything below sticks to that: floats and structs go through the
++//  raw path, pointers and integers through the ordinary one.
++//
++//  Placement: the layer is added to the window's own layer, above its other
++//  sublayers, so the snow covers the icons, not just the wallpaper. A CALayer
++//  never takes part in hit-testing, so the screen stays usable while it falls.
++//  autoresizingMask keeps it the size of the window when the phone rotates.
++//
++//  Finding it again: the layer carries a name (SNOW_LAYER_NAME). Stopping, and
++//  the "is it still running" check, look for that name in each window's
++//  sublayers instead of trusting a handle kept in this app: Cyanide can be
++//  closed and reopened while the snow stays up, exactly like SpringBoard Tools
++//  and the theme engine.
++//
++
++#import "snowflakes.h"
++#import "remote_objc.h"
++#import "../LogTextView.h"
++#import "../TaskRop/RemoteCall.h"
++
++#import <Foundation/Foundation.h>
++#import <math.h>
++#import <stdio.h>
++#import <string.h>
++
++#define SNOW_LAYER_NAME "CyanideSnowV1"
++#define SNOW_MAX_WINDOWS 8
++// The flake SF Symbol is rasterised at whatever size Apple ships; scale is
++// worked out from the image itself, so this is only the size we want on screen.
++#define SNOW_FLAKE_POINTS 22.0
++// Flakes a second, per percent of density.
++#define SNOW_FLAKES_PER_PERCENT 0.25
++// Rotation must not leave a window-sized hole: CALayerWidthSizable | CALayerHeightSizable.
++#define SNOW_AUTORESIZE 18
++
++typedef struct { double x, y, w, h; } SnowRect;    // CGRect
++typedef struct { double x, y; } SnowPoint;         // CGPoint
++typedef struct { double w, h; } SnowSize;          // CGSize
++
++static uint64_t g_snow_image;                      // CGImageRef, retained by us
++static double g_snow_image_width;                  // its raster width in pixels
++
++// ============================================================================
++// MARK: - Small helpers
++// ============================================================================
++
++static bool snow_is_kind_of(uint64_t obj, uint64_t cls)
++{
++    if (!r_is_objc_ptr(obj) || !r_is_objc_ptr(cls)) return false;
++    return (r_msg2_main(obj, "isKindOfClass:", cls, 0, 0, 0) & 0xff) != 0;
++}
++
++// A float property. NSInvocation carries it in s0 where it belongs.
++static bool snow_set_float(uint64_t obj, const char *sel, float value)
++{
++    if (!r_is_objc_ptr(obj) || !sel) return false;
++    r_msg2_main_raw(obj, sel, &value, sizeof(value), NULL, 0, NULL, 0, NULL, 0);
++    return r_last_main_ok();
++}
++
++static bool snow_set_point(uint64_t obj, const char *sel, double x, double y)
++{
++    SnowPoint point = {x, y};
++    r_msg2_main_raw(obj, sel, &point, sizeof(point), NULL, 0, NULL, 0, NULL, 0);
++    return r_last_main_ok();
++}
++
++static bool snow_set_size(uint64_t obj, const char *sel, double w, double h)
++{
++    SnowSize size = {w, h};
++    r_msg2_main_raw(obj, sel, &size, sizeof(size), NULL, 0, NULL, 0, NULL, 0);
++    return r_last_main_ok();
++}
++
++static bool snow_set_rect(uint64_t obj, const char *sel, double x, double y, double w, double h)
++{
++    SnowRect rect = {x, y, w, h};
++    r_msg2_main_raw(obj, sel, &rect, sizeof(rect), NULL, 0, NULL, 0, NULL, 0);
++    return r_last_main_ok();
++}
++
++// An object argument: the pointer itself travels as one 8-byte slot.
++static bool snow_set_object(uint64_t obj, const char *sel, uint64_t value)
++{
++    if (!r_is_objc_ptr(obj) || !sel) return false;
++    r_msg2_main_raw(obj, sel, &value, sizeof(value), NULL, 0, NULL, 0, NULL, 0);
++    return r_last_main_ok();
++}
++
++// "line", "surface", and so on: a settable CALayer property whose value is a
++// string, passed as a retained NSString that the setter copies.
++static bool snow_set_string(uint64_t obj, const char *sel, const char *value)
++{
++    uint64_t string = r_nsstr_retained(value);
++    if (!r_is_objc_ptr(string)) return false;
++    const bool ok = snow_set_object(obj, sel, string);
++    r_release(string);
++    return ok;
++}
++
++static double snow_screen_scale(void)
++{
++    double scale = 0;
++    uint64_t screen = r_msg2_main(r_class("UIScreen"), "mainScreen", 0, 0, 0, 0);
++    if (r_is_objc_ptr(screen))
++        r_msg2_main_struct_ret(screen, "scale", &scale, sizeof(scale),
++                               NULL, 0, NULL, 0, NULL, 0, NULL, 0);
++    if (!(scale >= 1 && scale <= 4)) scale = 2.0;
++    return scale;
++}
++
++// ============================================================================
++// MARK: - Windows
++// ============================================================================
++
++static int snow_windows(uint64_t *out, int cap)
++{
++    uint64_t app = r_msg2_main(r_class("UIApplication"), "sharedApplication", 0, 0, 0, 0);
++    if (!r_is_objc_ptr(app)) return 0;
++    uint64_t windows = r_msg2_main(app, "windows", 0, 0, 0, 0);
++    if (!r_is_objc_ptr(windows)) return 0;
++    const uint64_t count = r_msg2_main(windows, "count", 0, 0, 0, 0);
++    int written = 0;
++    for (uint64_t i = 0; i < count && written < cap; i++) {
++        uint64_t window = r_msg2_main(windows, "objectAtIndex:", i, 0, 0, 0);
++        if (r_is_objc_ptr(window)) out[written++] = window;
++    }
++    return written;
++}
++
++// The home screen window is the one that holds an SBHomeScreenView -- it can be
++// a direct subview or one level further in, depending on the build.
++static bool snow_window_is_home(uint64_t window)
++{
++    uint64_t cls = r_class("SBHomeScreenView");
++    if (!r_is_objc_ptr(window) || !r_is_objc_ptr(cls)) return false;
++    uint64_t subviews = r_msg2_main(window, "subviews", 0, 0, 0, 0);
++    const uint64_t count = r_is_objc_ptr(subviews) ? r_msg2_main(subviews, "count", 0, 0, 0, 0) : 0;
++    for (uint64_t i = 0; i < count && i < 8; i++) {
++        uint64_t view = r_msg2_main(subviews, "objectAtIndex:", i, 0, 0, 0);
++        if (snow_is_kind_of(view, cls)) return true;
++        uint64_t deeper = r_msg2_main(view, "subviews", 0, 0, 0, 0);
++        const uint64_t inner = r_is_objc_ptr(deeper) ? r_msg2_main(deeper, "count", 0, 0, 0, 0) : 0;
++        for (uint64_t j = 0; j < inner && j < 8; j++)
++            if (snow_is_kind_of(r_msg2_main(deeper, "objectAtIndex:", j, 0, 0, 0), cls)) return true;
++    }
++    return false;
++}
++
++static bool snow_window_is_lock(uint64_t window)
++{
++    return snow_is_kind_of(window, r_class("SBCoverSheetWindow"));
++}
++
++// ============================================================================
++// MARK: - The flake
++// ============================================================================
++
++// UIKit's own snowflake, in white. Returns the CGImage (0 when this build has no
++// such symbol, and then there is no snow rather than a wrong-looking one) and
++// hands back the raster width the on-screen size has to be worked out from.
++static uint64_t snow_flake_image(double *widthPx)
++{
++    if (widthPx) *widthPx = 0;
++    if (g_snow_image) {
++        if (widthPx) *widthPx = g_snow_image_width;
++        return g_snow_image;
++    }
++
++    static const char *const candidates[] = { "snowflake", "cloud.snow", "wind.snow" };
++    uint64_t image = 0;
++    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]) && !r_is_objc_ptr(image); i++) {
++        uint64_t name = r_nsstr_retained(candidates[i]);
++        if (!r_is_objc_ptr(name)) continue;
++        image = r_msg2_main(r_class("UIImage"), "systemImageNamed:", name, 0, 0, 0);
++        r_release(name);
++    }
++    if (!r_is_objc_ptr(image)) {
++        printf("[SNOW] no snowflake symbol on this build\n");
++        return 0;
++    }
++
++    uint64_t white = r_msg2_main(r_class("UIColor"), "whiteColor", 0, 0, 0, 0);
++    if (!r_is_objc_ptr(white)) return 0;
++    uint64_t mode = 1;    // UIImageRenderingModeAlwaysOriginal: keep the tint
++    uint64_t tinted = r_msg2_main_raw(image, "imageWithTintColor:renderingMode:",
++                                      &white, sizeof(white), &mode, sizeof(mode),
++                                      NULL, 0, NULL, 0);
++    if (!r_is_objc_ptr(tinted)) return 0;
++
++    uint64_t cgImage = r_msg2_main(tinted, "CGImage", 0, 0, 0, 0);
++    if (!cgImage) return 0;
++    // -CGImage hands out a borrowed reference and the image itself is
++    // autoreleased, so keep our own: the cells outlive this call by minutes.
++    if (!r_dlsym_call(R_TIMEOUT, "CGImageRetain", cgImage, 0, 0, 0, 0, 0, 0, 0)) {
++        printf("[SNOW] CGImageRetain failed\n");
++        return 0;
++    }
++
++    SnowSize size = {0};
++    r_msg2_main_struct_ret(tinted, "size", &size, sizeof(size),
++                           NULL, 0, NULL, 0, NULL, 0, NULL, 0);
++    if (!(size.w >= 4 && size.w <= 4096)) size.w = 0;
++
++    g_snow_image = cgImage;
++    g_snow_image_width = size.w;
++    if (widthPx) *widthPx = size.w;
++    return cgImage;
++}
++
++// ============================================================================
++// MARK: - Cell and layer
++// ============================================================================
++
++static bool snow_make_cell(uint64_t cgImage, double scale, uint64_t *outCell)
++{
++    uint64_t cell = r_msg2_main(r_class("CAEmitterCell"), "emitterCell", 0, 0, 0, 0);
++    if (!r_is_objc_ptr(cell)) {
++        printf("[SNOW] no CAEmitterCell\n");
++        return false;
++    }
++    bool ok = snow_set_object(cell, "setContents:", cgImage);
++    ok = snow_set_float(cell, "setBirthRate:", 1.0f) && ok;
++    // Long enough to cross the tallest screen, with room for the slower flakes.
++    ok = snow_set_float(cell, "setLifetime:", 14.0f) && ok;
++    ok = snow_set_float(cell, "setLifetimeRange:", 6.0f) && ok;
++    // Downward drift plus gravity: emissionLongitude 90 degrees is straight down
++    // in a layer whose y grows downwards.
++    ok = snow_set_float(cell, "setEmissionLongitude:", (float)M_PI_2) && ok;
++    ok = snow_set_float(cell, "setEmissionRange:", 0.28f) && ok;
++    ok = snow_set_float(cell, "setVelocity:", 26.0f) && ok;
++    ok = snow_set_float(cell, "setVelocityRange:", 18.0f) && ok;
++    ok = snow_set_float(cell, "setYAcceleration:", 26.0f) && ok;
++    ok = snow_set_float(cell, "setScale:", (float)scale) && ok;
++    ok = snow_set_float(cell, "setScaleRange:", (float)(scale * 0.55)) && ok;
++    ok = snow_set_float(cell, "setSpin:", 0.5f) && ok;
++    ok = snow_set_float(cell, "setSpinRange:", 1.0f) && ok;
++    // Fade in and out instead of popping at the edges of the screen.
++    ok = snow_set_float(cell, "setAlphaRange:", 0.30f) && ok;
++    ok = snow_set_float(cell, "setAlphaSpeed:", -0.06f) && ok;
++    if (!ok) {
++        printf("[SNOW] the flake could not be configured\n");
++        return false;
++    }
++    *outCell = cell;
++    return true;
++}
++
++// A window's layer, turned into a snow field. `from` is an existing layer of
++// ours; it is updated in place so repeated applies do not make the snow flicker.
++static bool snow_attach(uint64_t window, long density, double scale,
++                        uint64_t cgImage, uint64_t *existing)
++{
++    uint64_t windowLayer = r_msg2_main(window, "layer", 0, 0, 0, 0);
++    if (!r_is_objc_ptr(windowLayer)) return false;
++
++    SnowRect bounds = {0};
++    r_msg2_main_struct_ret(window, "bounds", &bounds, sizeof(bounds),
++                           NULL, 0, NULL, 0, NULL, 0, NULL, 0);
++    if (!(bounds.w >= 80 && bounds.h >= 80)) {
++        printf("[SNOW] window too small: %.0fx%.0f\n", bounds.w, bounds.h);
++        return false;
++    }
++
++    const float birthRate = (float)(SNOW_FLAKES_PER_PERCENT * density);
++
++    uint64_t layer = *existing;
++    if (r_is_objc_ptr(layer)) {
++        bool ok = snow_set_float(layer, "setBirthRate:", birthRate);
++        uint64_t cells = r_msg2_main(layer, "emitterCells", 0, 0, 0, 0);
++        if (ok && r_is_objc_ptr(cells) && r_msg2_main(cells, "count", 0, 0, 0, 0) > 0) {
++            uint64_t cell = r_msg2_main(cells, "objectAtIndex:", 0, 0, 0, 0);
++            if (r_is_objc_ptr(cell)) {
++                ok = snow_set_float(cell, "setScale:", (float)scale) &&
++                     snow_set_float(cell, "setScaleRange:", (float)(scale * 0.55));
++            }
++        }
++        if (ok) return true;
++        r_msg2_main(layer, "removeFromSuperlayer", 0, 0, 0, 0);
++        *existing = 0;
++        layer = 0;
++    }
++
++    if (!cgImage) return false;
++    uint64_t cell = 0;
++    if (!snow_make_cell(cgImage, scale, &cell)) return false;
++
++    layer = r_msg2_main(r_class("CAEmitterLayer"), "layer", 0, 0, 0, 0);
++    if (!r_is_objc_ptr(layer)) {
++        printf("[SNOW] no CAEmitterLayer\n");
++        return false;
++    }
++
++    bool ok = snow_set_string(layer, "setName:", SNOW_LAYER_NAME);
++    ok = snow_set_rect(layer, "setFrame:", bounds.x, bounds.y, bounds.w, bounds.h) && ok;
++    ok = snow_set_string(layer, "setEmitterShape:", "line") && ok;
++    ok = snow_set_string(layer, "setEmitterMode:", "surface") && ok;
++    // A line across the top edge: emitterPosition is the centre of that line.
++    ok = snow_set_point(layer, "setEmitterPosition:", bounds.w / 2.0, -24.0) && ok;
++    ok = snow_set_size(layer, "setEmitterSize:", bounds.w * 1.2, 2.0) && ok;
++    ok = snow_set_float(layer, "setBirthRate:", birthRate) && ok;
++    r_msg2_main(layer, "setAutoresizingMask:", SNOW_AUTORESIZE, 0, 0, 0);
++
++    uint64_t cells = r_msg2_main(r_class("NSArray"), "arrayWithObject:", cell, 0, 0, 0);
++    ok = r_is_objc_ptr(cells) && snow_set_object(layer, "setEmitterCells:", cells) && ok;
++    if (!ok) {
++        printf("[SNOW] the snow field could not be configured\n");
++        return false;
++    }
++
++    r_msg2_main(windowLayer, "addSublayer:", layer, 0, 0, 0);
++    if (!r_last_main_ok()) {
++        printf("[SNOW] the snow field could not be added to the window\n");
++        return false;
++    }
++    *existing = layer;
++    return true;
++}
++
++// ============================================================================
++// MARK: - Finding our layer again
++// ============================================================================
++
++static uint64_t snow_layer_named(uint64_t windowLayer)
++{
++    if (!r_is_objc_ptr(windowLayer)) return 0;
++    uint64_t layers = r_msg2_main(windowLayer, "sublayers", 0, 0, 0, 0);
++    const uint64_t count = r_is_objc_ptr(layers) ? r_msg2_main(layers, "count", 0, 0, 0, 0) : 0;
++    for (uint64_t i = 0; i < count && i < 64; i++) {
++        uint64_t layer = r_msg2_main(layers, "objectAtIndex:", i, 0, 0, 0);
++        if (!r_is_objc_ptr(layer)) continue;
++        uint64_t name = r_msg2_main(layer, "name", 0, 0, 0, 0);
++        if (!r_is_objc_ptr(name)) continue;
++        char text[32] = {0};
++        if (r_read_nsstring(name, text, sizeof(text)) && strcmp(text, SNOW_LAYER_NAME) == 0)
++            return layer;
++    }
++    return 0;
++}
++
++// ============================================================================
++// MARK: - Entry points
++// ============================================================================
++
++bool snowflakes_apply_in_session(long density, long sizePercent, bool onLockScreen)
++{
++    if (density < SNOWFLAKES_DENSITY_MIN || density > SNOWFLAKES_DENSITY_MAX)
++        density = SNOWFLAKES_DENSITY_DEFAULT;
++    if (sizePercent < SNOWFLAKES_SIZE_MIN || sizePercent > SNOWFLAKES_SIZE_MAX)
++        sizePercent = SNOWFLAKES_SIZE_DEFAULT;
++
++    double widthPx = 0;
++    uint64_t cgImage = snow_flake_image(&widthPx);
++    if (!cgImage) {
++        log_user("[SNOW] This build has no snowflake symbol, so there is no snow.\n");
++        return false;
++    }
++    // Cell scale is relative to the symbol's own raster, so the size on screen
++    // is worked out from that, not guessed.
++    double scale = 0.6;
++    if (widthPx > 0) {
++        const double wanted = SNOW_FLAKE_POINTS * (sizePercent / 100.0) * snow_screen_scale();
++        const double exact = wanted / widthPx;
++        if (exact >= 0.02 && exact <= 4) scale = exact;
++    }
++
++    uint64_t windows[SNOW_MAX_WINDOWS];
++    const int count = snow_windows(windows, SNOW_MAX_WINDOWS);
++    if (count == 0) {
++        log_user("[SNOW] No window to put the snow on.\n");
++        return false;
++    }
++
++    int covered = 0;
++    for (int i = 0; i < count; i++) {
++        const bool home = snow_window_is_home(windows[i]);
++        const bool lock = onLockScreen && snow_window_is_lock(windows[i]);
++        if (!home && !lock) continue;
++        uint64_t layer = snow_layer_named(r_msg2_main(windows[i], "layer", 0, 0, 0, 0));
++        if (snow_attach(windows[i], density, scale, cgImage, &layer)) covered++;
++    }
++
++    if (covered == 0) {
++        log_user("[SNOW] The snow could not be added on this iOS build.\n");
++        return false;
++    }
++    log_user("[SNOW] Snow is falling on %d window%s.\n", covered, covered == 1 ? "" : "s");
++    return true;
++}
++
++bool snowflakes_stop_in_session(void)
++{
++    uint64_t windows[SNOW_MAX_WINDOWS];
++    const int count = snow_windows(windows, SNOW_MAX_WINDOWS);
++    bool ok = true, removed = false;
++    for (int i = 0; i < count; i++) {
++        uint64_t layer = snow_layer_named(r_msg2_main(windows[i], "layer", 0, 0, 0, 0));
++        if (!r_is_objc_ptr(layer)) continue;
++        // Stop emitting first: a removed layer can still be held by the render
++        // server for a moment, and it would keep making flakes until it is not.
++        r_msg2_main(layer, "setEmitterCells:", 0, 0, 0, 0);
++        r_msg2_main(layer, "removeFromSuperlayer", 0, 0, 0, 0);
++        removed = true;
++        if (!r_last_main_ok()) ok = false;
++    }
++    if (removed) log_user("[SNOW] The snow has stopped.\n");
++    else printf("[SNOW] no snow layer was up\n");
++    return ok;
++}
++
++void snowflakes_forget_remote_state(void)
++{
++    g_snow_image = 0;
++}
++
++bool snowflakes_is_running_in_session(void)
++{
++    uint64_t windows[SNOW_MAX_WINDOWS];
++    const int count = snow_windows(windows, SNOW_MAX_WINDOWS);
++    for (int i = 0; i < count; i++)
++        if (r_is_objc_ptr(snow_layer_named(r_msg2_main(windows[i], "layer", 0, 0, 0, 0))))
++            return true;
++    return false;
++}
