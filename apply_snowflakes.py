@@ -346,7 +346,7 @@ IMPORTER_METHODS = '''
 {
     UIAlertController *hint = [UIAlertController
         alertControllerWithTitle:@"Import Plugin Bundle"
-                         message:@"Pick a .cyplug file: a ZIP with bundle.json at the top.\n\n"
+                         message:@"Pick a .cyplug file: a ZIP with bundle.json at the top.\\n"
                                  @"A script bundle goes straight into QuickLoader and runs on the next Apply Tweaks. "
                                  @"A native bundle only stores its .m/.h sources — Cyanide builds its tweaks into the app, "
                                  @"so those have to be compiled before they can run."
@@ -386,7 +386,7 @@ IMPORTER_METHODS = '''
                 message = error.localizedDescription ?: @"The bundle could not be imported.";
             } else if ([info[@"needsBuild"] boolValue]) {
                 message = [NSString stringWithFormat:
-                           @"%@ %@ is stored in Documents/PluginBundles/%@.\n\n"
+                           @"%@ %@ is stored in Documents/PluginBundles/%@.\\n"
                            @"Its sources are not compiled and nothing is running: Cyanide's tweaks are built into the app. "
                            @"Rebuild with SNOWFLAKES.md (or scripts/build_portable.sh) to get it in.",
                            info[@"name"], info[@"version"], info[@"id"]];
