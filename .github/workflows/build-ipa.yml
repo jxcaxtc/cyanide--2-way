@@ -11,8 +11,8 @@ concurrency:
 
 jobs:
   build:
-    # macOS is required: this is an Xcode project and the toolchain that comes
-    # with it (clang, the iOS SDK, actool) is what builds the app.
+    # macOS is required: the project is an Xcode project and the toolchain that
+    # comes with it (clang, the iOS SDK, actool) is what builds this app.
     # CODE_SIGNING_ALLOWED=NO, so no certificate or profile is needed: the IPA
     # ships unsigned and AltStore / TrollStore / Sideloadly sign it on install.
     runs-on: macos-latest

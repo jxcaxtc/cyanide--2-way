@@ -385,6 +385,90 @@ static BOOL pb_manifest_valid(NSDictionary *manifest, NSString *root, NSString *
 
 #pragma mark - Import
 
+// Validation phase, split out of plugin_bundle_import so every refusal can
+// return early. ARC forbids a goto that jumps over the initialisation of a
+// strong variable, which is exactly what one goto-cleanup block does - so the
+// refusal paths are plain early returns instead.
+static NSError *pb_inspect(NSString *staging,
+                           NSDictionary **outManifest,
+                           NSString **outContentRoot,
+                           NSString **outBundleID,
+                           NSString **outKind,
+                           NSString **outEntryPath,
+                           NSString **outScript)
+{
+    NSError *failure = nil;
+    NSString *manifestPath = nil;
+    if (!pb_check_tree(staging, &manifestPath, &failure)) {
+        return failure ?: [NSError errorWithDomain:kPluginBundleErrorDomain
+                                             code:19
+                                         userInfo:@{NSLocalizedDescriptionKey:
+                                                        @"No bundle.json at the top of the archive."}];
+    }
+
+    NSData *manifestData = [NSData dataWithContentsOfFile:manifestPath];
+    if (!manifestData || manifestData.length > 64 * 1024) {
+        pb_fail(&failure, 19, @"bundle.json is missing or larger than 64 KiB.");
+        return failure;
+    }
+    id parsed = [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:NULL];
+    if (![parsed isKindOfClass:NSDictionary.class]) {
+        pb_fail(&failure, 18, @"bundle.json is not a JSON object.");
+        return failure;
+    }
+    NSDictionary *manifest = (NSDictionary *)parsed;
+
+    // Validation runs against the folder that actually holds the manifest.
+    NSString *contentRoot = manifestPath.stringByDeletingLastPathComponent;
+    NSString *entryPath = nil;
+    if (!pb_manifest_valid(manifest, contentRoot, &entryPath, &failure)) return failure;
+
+    NSString *bundleID = pb_string(manifest[@"id"], kPluginBundleMaxIDLength, NO);
+    NSString *kind = pb_string(manifest[@"kind"], 16, NO);
+    if (bundleID.length == 0 || kind.length == 0) {
+        pb_fail(&failure, 20, @"bundle.json has no usable \"id\" or \"kind\".");
+        return failure;
+    }
+
+    // A script is read before the tree moves, so a bad script leaves nothing
+    // behind.
+    NSString *script = nil;
+    if ([kind isEqualToString:@"script"]) {
+        NSData *scriptData = [NSData dataWithContentsOfFile:
+                              [contentRoot stringByAppendingPathComponent:entryPath]];
+        if (!scriptData || scriptData.length > kPluginBundleMaxScriptBytes) {
+            pb_fail(&failure, 44, @"%@ could not be read or is larger than %lu KiB.",
+                    entryPath, (unsigned long)(kPluginBundleMaxScriptBytes / 1024));
+            return failure;
+        }
+        script = [[NSString alloc] initWithData:scriptData encoding:NSUTF8StringEncoding];
+        if (script.length == 0) {
+            pb_fail(&failure, 45, @"%@ is not UTF-8 text.", entryPath);
+            return failure;
+        }
+    }
+
+    if (outManifest) *outManifest = manifest;
+    if (outContentRoot) *outContentRoot = contentRoot;
+    if (outBundleID) *outBundleID = bundleID;
+    if (outKind) *outKind = kind;
+    if (outEntryPath) *outEntryPath = entryPath;
+    if (outScript) *outScript = script;
+    return nil;
+}
+
+// One refusal exit: report the reason and drop the staging directory, so a
+// refused bundle leaves nothing behind.
+static BOOL pb_give_up(NSError **error, NSError *failure, NSFileManager *fm, NSString *staging)
+{
+    if (error) {
+        if (failure) *error = failure;
+        else pb_fail(error, 99, @"The bundle was refused.");
+    }
+    [fm removeItemAtPath:staging error:NULL];
+    return NO;
+}
+
 BOOL plugin_bundle_import(NSURL *archiveURL, NSDictionary **outInfo, NSError **error)
 {
     if (outInfo) *outInfo = nil;
@@ -404,7 +488,8 @@ BOOL plugin_bundle_import(NSURL *archiveURL, NSDictionary **outInfo, NSError **e
         return NO;
     }
     if (archiveBytes > kPluginBundleMaxArchiveBytes) {
-        pb_fail(error, 13, @"The bundle is %llu bytes; the limit is %llu.", archiveBytes, kPluginBundleMaxArchiveBytes);
+        pb_fail(error, 13, @"The bundle is %llu bytes; the limit is %llu.",
+                archiveBytes, kPluginBundleMaxArchiveBytes);
         return NO;
     }
 
@@ -426,36 +511,16 @@ BOOL plugin_bundle_import(NSURL *archiveURL, NSDictionary **outInfo, NSError **e
         return NO;
     }
 
-    NSError *failure = nil;
-    NSString *manifestPath = nil;
-    NSString *entryPath = nil;
     NSDictionary *manifest = nil;
     NSString *contentRoot = nil;
     NSString *bundleID = nil;
     NSString *kind = nil;
-    BOOL isScript = NO;
+    NSString *entryPath = nil;
     NSString *script = nil;
+    NSError *failure = pb_inspect(staging, &manifest, &contentRoot, &bundleID, &kind, &entryPath, &script);
+    if (failure) return pb_give_up(error, failure, fm, staging);
 
-    if (!pb_check_tree(staging, &manifestPath, &failure)) goto refuse;
-    NSData *manifestData = [NSData dataWithContentsOfFile:manifestPath];
-    if (!manifestData || manifestData.length > 64 * 1024) {
-        pb_fail(&failure, 19, @"bundle.json is missing or larger than 64 KiB.");
-        goto refuse;
-    }
-    id parsed = [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:NULL];
-    if (![parsed isKindOfClass:NSDictionary.class]) {
-        pb_fail(&failure, 18, @"bundle.json is not a JSON object.");
-        goto refuse;
-    }
-    manifest = (NSDictionary *)parsed;
-
-    // Validation runs against the folder that actually holds the manifest.
-    contentRoot = manifestPath.stringByDeletingLastPathComponent;
-    if (!pb_manifest_valid(manifest, contentRoot, &entryPath, &failure)) goto refuse;
-
-    bundleID = pb_string(manifest[@"id"], kPluginBundleMaxIDLength, NO);
-    kind = pb_string(manifest[@"kind"], 16, NO);
-    isScript = [kind isEqualToString:@"script"];
+    BOOL isScript = [kind isEqualToString:@"script"];
 
     // Installing over a different bundle with the same id is a decision, not a
     // side effect: it needs "replace": true in the manifest.
@@ -464,23 +529,7 @@ BOOL plugin_bundle_import(NSURL *archiveURL, NSDictionary **outInfo, NSError **e
         pb_fail(&failure, 43,
                 @"%@ %@ is already installed. Give the new one another id, or set \"replace\": true.",
                 manifest[@"name"], existing[@"version"] ?: @"?");
-        goto refuse;
-    }
-
-    // A script is read and handed over before the tree moves, so a bad script
-    // leaves nothing behind.
-    if (isScript) {
-        NSData *scriptData = [NSData dataWithContentsOfFile:[contentRoot stringByAppendingPathComponent:entryPath]];
-        if (!scriptData || scriptData.length > kPluginBundleMaxScriptBytes) {
-            pb_fail(&failure, 44, @"%@ could not be read or is larger than %lu KiB.",
-                    entryPath, (unsigned long)(kPluginBundleMaxScriptBytes / 1024));
-            goto refuse;
-        }
-        script = [[NSString alloc] initWithData:scriptData encoding:NSUTF8StringEncoding];
-        if (script.length == 0) {
-            pb_fail(&failure, 45, @"%@ is not UTF-8 text.", entryPath);
-            goto refuse;
-        }
+        return pb_give_up(error, failure, fm, staging);
     }
 
     NSString *destination = [root stringByAppendingPathComponent:bundleID];
@@ -488,8 +537,9 @@ BOOL plugin_bundle_import(NSURL *archiveURL, NSDictionary **outInfo, NSError **e
         [fm removeItemAtPath:destination error:NULL];
     }
     if (![fm moveItemAtPath:contentRoot toPath:destination error:&ioError]) {
-        pb_fail(&failure, 46, @"Could not install into %@: %@", destination, ioError.localizedDescription);
-        goto refuse;
+        pb_fail(&failure, 46, @"Could not install into %@: %@",
+                destination, ioError.localizedDescription);
+        return pb_give_up(error, failure, fm, staging);
     }
     [fm removeItemAtPath:staging error:NULL];
 
@@ -516,8 +566,8 @@ BOOL plugin_bundle_import(NSURL *archiveURL, NSDictionary **outInfo, NSError **e
         NSString *owner = [NSString stringWithFormat:@"bundle://%@", bundleID];
         if (!quickloader_save_repo_tweak(owner, bundleID, manifest[@"name"], script, @{})) {
             plugin_bundle_remove(bundleID);
-            pb_fail(&failure, 47, @"QuickLoader refused the script (it may be empty).");
-            goto refuse;
+            pb_fail(error, 47, @"QuickLoader refused the script (it may be empty).");
+            return NO;
         }
         log_user("[BUNDLE] %s %s installed as a script; Run Apply Tweaks to use it.\n",
                  [manifest[@"name"] UTF8String], [manifest[@"version"] UTF8String]);
@@ -539,10 +589,4 @@ BOOL plugin_bundle_import(NSURL *archiveURL, NSDictionary **outInfo, NSError **e
         };
     }
     return YES;
-
-refuse:
-    if (failure && error) *error = failure;
-    else if (error) pb_fail(error, 99, @"The bundle was refused.");
-    [fm removeItemAtPath:staging error:NULL];
-    return NO;
 }
