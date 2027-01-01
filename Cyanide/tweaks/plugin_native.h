@@ -31,6 +31,9 @@
 #define plugin_native_h
 
 #import <stdbool.h>
+// The protocol below adopts NSObject, so its declaration has to be here: callers
+// may include this header before Foundation (plugin_native.m does).
+#import <Foundation/Foundation.h>
 
 // What a compiled-in native plugin has to answer. -apply and -revert run with an
 // open SpringBoard RemoteCall session (the same one every other tweak uses), so
