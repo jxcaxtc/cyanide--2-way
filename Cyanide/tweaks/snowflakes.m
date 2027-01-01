@@ -348,7 +348,10 @@ static bool snow_attach(uint64_t window, long density, double scale,
     // Above everything the window owns, and explicitly showing: a layer that
     // inherits a hidden or translucent parent is attached and still invisible.
     snow_set_double(layer, "setZPosition:", 1000.0);
-    snow_set_double(layer, "setOpacity:", 1.0);
+    // -opacity is a float on CALayer, not a CGFloat. Sending it as a double
+    // hands the setter the top half of the double, which is 0.0 for 1.0 -- the
+    // layer ends up attached, configured and completely transparent.
+    snow_set_float(layer, "setOpacity:", 1.0f);
     snow_set_double(layer, "setContentsScale:", snow_screen_scale());
     r_msg2_main(layer, "setHidden:", 0, 0, 0, 0);
 
@@ -550,8 +553,16 @@ bool snowflakes_apply_in_session(long density, long sizePercent, bool onLockScre
     // half-size window that merely owns an icon list would take the flakes with
     // it and show nothing, which is exactly how the snow can be "attached" and
     // still invisible.
-    uint64_t home = 0, lock = 0, fallback = 0;
-    double homeLevel = -1e9, fallbackLevel = -1e9;
+    // Three targets, in the order they are tried:
+    // 1. the topmost visible full-screen window, whatever it holds -- nothing
+    //    can be drawn over it, so the snow is on the screen the user sees;
+    // 2. the window that owns the icon list, when it is a different visible one
+    //    (that is the Home Screen proper on some builds);
+    // 3. the Lock Screen window, when that half is turned on.
+    // A window that is hidden, transparent or smaller than half the screen is
+    // skipped: attaching there is the "attached and invisible" failure.
+    uint64_t top = 0, iconsWindow = 0, lock = 0, fallback = 0;
+    double topLevel = -1e9, iconLevel = -1e9, fallbackLevel = -1e9;
     for (int i = 0; i < count; i++) {
         bool icons = false;
         for (int k = 0; k < iconCount; k++) if (iconWindows[k] == windows[i]) icons = true;
@@ -564,31 +575,33 @@ bool snowflakes_apply_in_session(long density, long sizePercent, bool onLockScre
 
         const double level = snow_double_ret(windows[i], "windowLevel");
         if (level >= fallbackLevel) { fallbackLevel = level; fallback = windows[i]; }
-        if ((icons || snow_window_is_home(windows[i])) && level >= homeLevel) {
-            homeLevel = level;
-            home = windows[i];
+        if (level >= topLevel) { topLevel = level; top = windows[i]; }
+        if ((icons || snow_window_is_home(windows[i])) && level >= iconLevel) {
+            iconLevel = level;
+            iconsWindow = windows[i];
         }
         if (onLockScreen && snow_window_is_lock(windows[i])) lock = windows[i];
     }
-    if (!home) {
-        home = fallback ? fallback : snow_largest_window(windows, count);
-        log_user("[SNOW] No visible Home Screen window; using the front window instead.\n");
+    if (!top) {
+        top = fallback ? fallback : snow_largest_window(windows, count);
+        log_user("[SNOW] No visible window to draw on; using the largest one.\n");
     }
 
+    uint64_t targets[3] = { top, iconsWindow, lock };
     int covered = 0;
-    if (r_is_objc_ptr(home)) {
-        uint64_t layer = snow_layer_named(r_msg2_main(home, "layer", 0, 0, 0, 0));
-        const bool ok = snow_attach(home, density, scale, cgImage, &layer);
-        if (ok) {
-            covered++;
-            snow_report(layer);
-        } else {
-            log_user("[SNOW] The Home Screen window refused the snow.\n");
+    for (int t = 0; t < 3; t++) {
+        uint64_t window = targets[t];
+        if (!r_is_objc_ptr(window)) continue;
+        bool dup = false;
+        for (int k = 0; k < t; k++) if (targets[k] == window) dup = true;
+        if (dup) continue;
+        uint64_t layer = snow_layer_named(r_msg2_main(window, "layer", 0, 0, 0, 0));
+        if (!snow_attach(window, density, scale, cgImage, &layer)) {
+            log_user("[SNOW] target %d refused the snow.\n", t);
+            continue;
         }
-    }
-    if (onLockScreen && r_is_objc_ptr(lock) && lock != home) {
-        uint64_t layer = snow_layer_named(r_msg2_main(lock, "layer", 0, 0, 0, 0));
-        if (snow_attach(lock, density, scale, cgImage, &layer)) covered++;
+        covered++;
+        snow_report(layer);
     }
 
     if (covered == 0) {
