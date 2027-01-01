@@ -1,6 +1,531 @@
-diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/installer/PackageCatalog.m clean/Cyanide-terminus-main/Cyanide/installer/PackageCatalog.m
---- orig/Cyanide-terminus-main/Cyanide/installer/PackageCatalog.m	2026-12-31 22:28:54.000000000 +0800
-+++ clean/Cyanide-terminus-main/Cyanide/installer/PackageCatalog.m	2027-01-01 16:50:22.332267460 +0800
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/apply_snowflakes.py ./apply_snowflakes.py
+--- /tmp/orig/Cyanide-terminus-main/apply_snowflakes.py	1970-01-01 07:30:00.000000000 +0730
++++ ./apply_snowflakes.py	2027-01-01 17:16:51.766771000 +0800
+@@ -0,0 +1,451 @@
++#!/usr/bin/env python3
++"""把 Snowflakes 接进 Cyanide 源码：5 处改动，逐条断言，改不到就报错退出。"""
++import sys, io, os
++
++ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Cyanide")
++SVC_H = os.path.join(ROOT, "SettingsViewController.h")
++SVC_M = os.path.join(ROOT, "SettingsViewController.m")
++CAT = os.path.join(ROOT, "installer", "PackageCatalog.m")
++
++def read(p):
++    with io.open(p, encoding="utf-8") as f:
++        return f.read()
++
++def write(p, s):
++    with io.open(p, "w", encoding="utf-8") as f:
++        f.write(s)
++
++def sub(text, old, new, tag, count=1):
++    n = text.count(old)
++    if n != count:
++        sys.exit("FAIL %s: 期望 %d 处匹配，实际 %d 处\n--- 锚点 ---\n%s" % (tag, count, n, old[:400]))
++    return text.replace(old, new)
++
++ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Cyanide")
++if os.path.exists(os.path.join(ROOT, "tweaks", "plugin_bundle.m")) and \
++        "kSettingsSnowflakesEnabled" in read(os.path.join(ROOT, "SettingsViewController.h")):
++    sys.exit("这份源码已经接过雪花了；这个脚本只对干净的上游源码跑一次。")
++
++# ---------------------------------------------------------------- 1. .h
++h = read(SVC_H)
++h = sub(h,
++        'extern NSString * const kSettingsCircleIconsRoundness;\n',
++        'extern NSString * const kSettingsCircleIconsRoundness;\n'
++        'extern NSString * const kSettingsSnowflakesEnabled;\n'
++        'extern NSString * const kSettingsSnowflakesDensity;\n'
++        'extern NSString * const kSettingsSnowflakesSize;\n'
++        'extern NSString * const kSettingsSnowflakesOnLockScreen;\n',
++        "SettingsViewController.h 的 extern 声明")
++write(SVC_H, h)
++
++# 设置页要用的枚举值
++h = sub(h, '    SectionCircleIcons,\n    SectionCount,\n',
++        '    SectionCircleIcons,\n    SectionSnowflakes,\n    SectionCount,\n',
++        "SettingsSection 枚举")
++write(SVC_H, h)
++
++# ---------------------------------------------------------------- 2. .m
++m = read(SVC_M)
++
++m = sub(m,
++        '#import "tweaks/circleicons.h"\n',
++        '#import "tweaks/circleicons.h"\n#import "tweaks/snowflakes.h"\n',
++        "import")
++
++m = sub(m,
++        'NSString * const kSettingsCircleIconsRoundness = @"CircleIconsRoundness";\n',
++        'NSString * const kSettingsCircleIconsRoundness = @"CircleIconsRoundness";\n'
++        'NSString * const kSettingsSnowflakesEnabled = @"SnowflakesEnabled";\n'
++        'NSString * const kSettingsSnowflakesDensity = @"SnowflakesDensity";\n'
++        'NSString * const kSettingsSnowflakesSize = @"SnowflakesSize";\n'
++        'NSString * const kSettingsSnowflakesOnLockScreen = @"SnowflakesOnLockScreen";\n',
++        "键常量定义")
++
++# stop / forget / apply / running，放在 Circle Icons 那几个函数后面
++STOP_ANCHOR = (
++    'static bool settings_stop_circleicons_registered(BOOL springboardWillDie)\n'
++    '{\n'
++    '    return springboardWillDie ? false : circleicons_stop_in_session();\n'
++    '}\n'
++)
++STOP_NEW = STOP_ANCHOR + '''
++static bool settings_stop_snowflakes_registered(BOOL springboardWillDie)
++{
++    if (springboardWillDie) {
++        snowflakes_forget_remote_state();
++        return false;
++    }
++    return snowflakes_stop_in_session();
++}
++
++static BOOL settings_snowflakes_running(void)
++{
++    return snowflakes_is_running_in_session() ? YES : NO;
++}
++'''
++m = sub(m, STOP_ANCHOR, STOP_NEW, "stop 函数")
++
++APPLY_ANCHOR = (
++    'static bool settings_apply_circleicons(NSUserDefaults *d)\n'
++    '{\n'
++    '    bool ok = circleicons_apply_in_session([d integerForKey:kSettingsCircleIconsRoundness]);\n'
++    '    settings_mark_tweak_applied(kSettingsCircleIconsEnabled, ok && [d boolForKey:kSettingsCircleIconsEnabled]);\n'
++    '    return ok;\n'
++    '}\n'
++)
++APPLY_NEW = APPLY_ANCHOR + '''
++// The defaults are the tweak's own, so a build without a settings page still
++// snows: only the four keys are read here.
++static bool settings_apply_snowflakes(NSUserDefaults *d)
++{
++    const long density = [d objectForKey:kSettingsSnowflakesDensity]
++        ? [d integerForKey:kSettingsSnowflakesDensity] : SNOWFLAKES_DENSITY_DEFAULT;
++    const long sizePercent = [d objectForKey:kSettingsSnowflakesSize]
++        ? [d integerForKey:kSettingsSnowflakesSize] : SNOWFLAKES_SIZE_DEFAULT;
++    bool ok = snowflakes_apply_in_session(density, sizePercent,
++                                         [d boolForKey:kSettingsSnowflakesOnLockScreen]);
++    settings_mark_tweak_applied(kSettingsSnowflakesEnabled, ok && [d boolForKey:kSettingsSnowflakesEnabled]);
++    return ok;
++}
++'''
++m = sub(m, APPLY_ANCHOR, APPLY_NEW, "apply 函数")
++
++# 清理表
++CLEAN_ANCHOR = ('        { kSettingsCircleIconsEnabled, "Circle Icons", NULL, '
++                'settings_stop_circleicons_registered, NULL, NULL, NO, NO },\n')
++CLEAN_NEW = CLEAN_ANCHOR + (
++    '        // BOTH NO: the layer lives in SpringBoard on its own, animating on the\n'
++    '        // render server. Closing Cyanide leaves the snow falling; Disable or\n'
++    '        // Clean Up still find the layer by name and take it off.\n'
++    '        { kSettingsSnowflakesEnabled, "Snowflakes", NULL, settings_stop_snowflakes_registered,\n'
++    '          snowflakes_forget_remote_state, settings_snowflakes_running, NO, NO },\n')
++m = sub(m, CLEAN_ANCHOR, CLEAN_NEW, "清理表一行")
++
++# 实时开关：插在 carrieralias 那段之前
++LIVE_ANCHOR = '    if (settings_key_is_carrieralias(key)) {\n'
++LIVE_NEW = '''    if ([key isEqualToString:kSettingsSnowflakesEnabled] ||
++        [key isEqualToString:kSettingsSnowflakesDensity] ||
++        [key isEqualToString:kSettingsSnowflakesSize] ||
++        [key isEqualToString:kSettingsSnowflakesOnLockScreen]) {
++        // Snow the settings no longer describe is not what SpringBoard has now.
++        settings_mark_tweak_applied(kSettingsSnowflakesEnabled, NO);
++        settings_notify_package_queue_changed_async();
++        if (!g_springboard_rc_ready) return;
++        dispatch_async(dispatch_get_global_queue(0, 0), ^{
++            @synchronized (settings_rc_lock()) {
++                if (settings_cleanup_in_progress() || !g_springboard_rc_ready) return;
++                const BOOL on = [d boolForKey:kSettingsSnowflakesEnabled];
++                bool ok = on ? settings_apply_snowflakes(d) : settings_stop_snowflakes_registered(NO);
++                printf("[SETTINGS] live Snowflakes %s result=%d\\n", on ? "apply" : "stop", ok);
++            }
++            settings_notify_package_queue_changed_async();
++        });
++        return;
++    }
++
++''' + LIVE_ANCHOR
++m = sub(m, LIVE_ANCHOR, LIVE_NEW, "实时开关分支")
++
++# RUN：① 声明
++m = sub(m,
++        '            BOOL runCircleIcons = settings_enabled_tweak_should_run(d, kSettingsCircleIconsEnabled, springBoardPendingOnly);\n',
++        '            BOOL runCircleIcons = settings_enabled_tweak_should_run(d, kSettingsCircleIconsEnabled, springBoardPendingOnly);\n'
++        '            BOOL runSnowflakes = settings_enabled_tweak_should_run(d, kSettingsSnowflakesEnabled, springBoardPendingOnly);\n',
++        "RUN ① 声明")
++
++# ② needsSpringBoardWork
++m = sub(m,
++        'runCylinder || runCircleIcons || runCarrierAlias',
++        'runCylinder || runCircleIcons || runSnowflakes || runCarrierAlias',
++        "RUN ② needsSpringBoardWork")
++
++# ③ total++
++m = sub(m,
++        '            if (runCircleIcons) total++;\n',
++        '            if (runCircleIcons) total++;\n            if (runSnowflakes) total++;\n',
++        "RUN ③ total")
++
++# ④ enabledTweaks
++m = sub(m,
++        '            if (runCircleIcons) [enabledTweaks addObject:@"circle icons"];\n',
++        '            if (runCircleIcons) [enabledTweaks addObject:@"circle icons"];\n'
++        '            if (runSnowflakes) [enabledTweaks addObject:@"snowflakes"];\n',
++        "RUN ④ enabledTweaks")
++
++# ⑤ 执行：接在 Cylinder 那段之后（每天花一次 RemoteCall，放在最后不干扰其它步骤）
++RUN_ANCHOR = (
++    '                    // After everything that moves icons: Cylinder reads where they\n'
++    '                    // are, and icons that move later get no effect.\n'
++    '                    if (runCylinder) {\n'
++    '                        settings_progress(&step, total, "Adding page effects");\n'
++    '                        bool ok = settings_apply_cylinder(d);\n'
++    '                        printf("[SETTINGS] Cylinder result=%d\\n", ok);\n'
++    '                        if (!ok) [runWarnings addObject:@"Cylinder"];\n'
++    '                    } else if ((runSBC || runLayoutExtras || restoreLayoutExtras) &&\n'
++    '                               !settings_refit_cylinder(d)) {\n'
++    '                        [runWarnings addObject:@"Cylinder"];\n'
++    '                    }\n'
++)
++RUN_NEW = RUN_ANCHOR + '''
++                    if ((sessionLost = settings_run_session_lost_locked())) {
++                        runCompletionMessage = sessionLost;
++                        return;
++                    }
++                    // Last: the snow doesn't touch the layout, it just sits on top
++                    // of whatever the steps above finished building.
++                    if (runSnowflakes) {
++                        settings_progress(&step, total, "Letting it snow");
++                        bool ok = settings_apply_snowflakes(d);
++                        printf("[SETTINGS] Snowflakes result=%d\\n", ok);
++                        if (!ok) [runWarnings addObject:@"Snowflakes"];
++                    }
++'''
++# 上面这一段本身以 sessionLost 块开头，所以先把它从原锚点里摘掉，避免重复
++if RUN_NEW.count('if ((sessionLost = settings_run_session_lost_locked()))') != 1:
++    sys.exit("FAIL 执行段: 拼接出错")
++m = sub(m, RUN_ANCHOR, RUN_NEW, "RUN ⑤ 执行段")
++
++
++# ---------------------------------------------------------------- 2b. 设置页
++# 一行一个滑杆/开关，行描述是纯字典，渲染走现有 cell。
++ROWS_ANCHOR = (
++    '- (NSArray<NSDictionary *> *)circleIconsRows\n'
++    '{\n'
++    '    return @[\n'
++    '        @{ @"kind": @"slider",\n'
++    '           @"key": kSettingsCircleIconsRoundness,\n'
++    '           @"title": @"Roundness",\n'
++    '           @"min": @(CIRCLE_ICONS_ROUNDNESS_MIN),\n'
++    '           @"max": @(CIRCLE_ICONS_ROUNDNESS_MAX),\n'
++    '           @"step": @5,\n'
++    '           @"unit": @"%",\n'
++    '           @"default": @(CIRCLE_ICONS_ROUNDNESS_MAX) },\n'
++    '    ];\n'
++    '}\n'
++)
++ROWS_NEW = ROWS_ANCHOR + '''
++- (NSArray<NSDictionary *> *)snowflakesRows
++{
++    return @[
++        @{ @"kind": @"toggle", @"key": kSettingsSnowflakesEnabled, @"title": @"Enable" },
++        @{ @"kind": @"slider",
++           @"key": kSettingsSnowflakesDensity,
++           @"title": @"Density",
++           @"min": @(SNOWFLAKES_DENSITY_MIN),
++           @"max": @(SNOWFLAKES_DENSITY_MAX),
++           @"step": @5,
++           @"unit": @"%",
++           @"default": @(SNOWFLAKES_DENSITY_DEFAULT) },
++        @{ @"kind": @"slider",
++           @"key": kSettingsSnowflakesSize,
++           @"title": @"Flake size",
++           @"min": @(SNOWFLAKES_SIZE_MIN),
++           @"max": @(SNOWFLAKES_SIZE_MAX),
++           @"step": @10,
++           @"unit": @"%",
++           @"default": @(SNOWFLAKES_SIZE_DEFAULT) },
++        @{ @"kind": @"toggle", @"key": kSettingsSnowflakesOnLockScreen, @"title": @"Also on the Lock Screen" },
++    ];
++}
++'''
++m = sub(m, ROWS_ANCHOR, ROWS_NEW, "设置页行定义")
++
++m = sub(m,
++        '        case SectionCircleIcons: return self.circleIconsRows;\n',
++        '        case SectionCircleIcons: return self.circleIconsRows;\n'
++        '        case SectionSnowflakes: return self.snowflakesRows;\n',
++        "rowsForSection")
++
++BUNDLE_ANCHOR = ('        @{ @"title": @"Circle Icons",       @"icon": @"circle.grid.3x3.fill",'
++                 '                @"color": [UIColor systemTealColor],   @"section": @(SectionCircleIcons) },\n')
++BUNDLE_NEW = BUNDLE_ANCHOR + ('        @{ @"title": @"Snowflakes",       @"icon": @"snowflake",'
++                              '                          @"color": [UIColor systemTealColor],   @"section": @(SectionSnowflakes) },\n')
++m = sub(m, BUNDLE_ANCHOR, BUNDLE_NEW, "Tweaks 根列表一行")
++
++DESC_ANCHOR = ('    if (s == SectionCircleIcons) {\n'
++               '        return CyanideLocalized(@"At the highest value icons are circles. Lower values keep more of their usual shape; '
++               'icons can\'t be squarer than usual. Run Cyanide after changing it.");\n'
++               '    }\n')
++DESC_NEW = DESC_ANCHOR + '''
++    if (s == SectionSnowflakes) {
++        return CyanideLocalized(@"Snow falls over the Home Screen: flakes drift down, sway, spin and fade. It is one layer in SpringBoard, animated by CoreAnimation, so nothing keeps running while it snows. Run Cyanide after changing these; a respring takes the snow away until the next run.");
++    }
++'''
++m = sub(m, DESC_ANCHOR, DESC_NEW, "设置页说明文字")
++
++# 注册默认值：没设过就按插件默认跑。
++DEFAULT_ANCHOR = '        kSettingsCircleIconsRoundness: @(CIRCLE_ICONS_ROUNDNESS_MAX),\n'
++DEFAULT_NEW = DEFAULT_ANCHOR + (
++    '        kSettingsSnowflakesEnabled: @NO,\n'
++    '        kSettingsSnowflakesDensity: @(SNOWFLAKES_DENSITY_DEFAULT),\n'
++    '        kSettingsSnowflakesSize: @(SNOWFLAKES_SIZE_DEFAULT),\n'
++    '        kSettingsSnowflakesOnLockScreen: @NO,\n')
++m = sub(m, DEFAULT_ANCHOR, DEFAULT_NEW, "注册默认值")
++
++# 一次性 SpringBoard 补丁：雪留在 SpringBoard 里，Cyanide 关了也还在，
++# 所以和 Circle Icons 一样归到「按 pid 记账」这一组。
++ONESHOT_ANCHOR = '            kSettingsCircleIconsEnabled,\n            kSettingsSnowBoardLiteEnabled,\n'
++ONESHOT_NEW = ('            kSettingsCircleIconsEnabled,\n'
++               '            kSettingsSnowflakesEnabled,\n'
++               '            kSettingsSnowBoardLiteEnabled,\n')
++m = sub(m, ONESHOT_ANCHOR, ONESHOT_NEW, "springboard oneshot 键")
++
++write(SVC_M, m)
++
++# ---------------------------------------------------------------- 3. PackageCatalog
++c = read(CAT)
++PKG_ANCHOR = '        circleIcons.settingsSection = kSecCircleIcons;\n'
++PKG_NEW = PKG_ANCHOR + '''
++        Package *snowflakes = [[Package alloc] initWithIdentifier:@"com.darksword.snowflakes"
++                                             name:@"Snowflakes"
++                                 shortDescription:@"Snow falling over the screen"
++                                  longDescription:@"Snow falls over the Home Screen, and over the Lock Screen if you turn that on. Flakes drift down, sway, spin and fade.\\n\\nIt is one step: SpringBoard builds a single emitter layer and CoreAnimation's render server animates it, so nothing keeps running and nothing costs anything while the snow falls. A respring takes it away until the next run."
++                                          version:@"1.0"
++                                           author:@"Cyanide"
++                                         category:@"SpringBoard"
++                                       symbolName:@"snowflake"
++                                             kind:PackageInstallKindToggle
++                                       enabledKey:kSettingsSnowflakesEnabled
++                                            isNew:YES];
++        // Flakes are bigger and heavier on a Lock Screen that already has a clock
++        // and a date on it, so that half stays off until asked for.
++        snowflakes.settingsSection = NSIntegerMax;
++'''
++c = sub(c, PKG_ANCHOR, PKG_NEW, "PackageCatalog 包定义")
++
++c = sub(c, '            circleIcons,\n', '            circleIcons,\n            snowflakes,\n', "PackageCatalog 数组")
++
++write(CAT, c)
++
++# ---------------------------------------------------------------- 5. 插件包导入 UI
++m = sub(m,
++        '#import "tweaks/snowflakes.h"\n',
++        '#import "tweaks/snowflakes.h"\n#import "tweaks/plugin_bundle.h"\n',
++        "plugin_bundle import")
++
++m = sub(m,
++        '    [rows addObject:@{ @"kind": @"button", @"action": @"quickloader-run-js", @"title": @"Select .js File" }];\n',
++        '    [rows addObject:@{ @"kind": @"button", @"action": @"quickloader-run-js", @"title": @"Select .js File" }];\n'
++        '    [rows addObject:@{ @"kind": @"button", @"action": @"quickloader-import-bundle", @"title": @"Import Plugin Bundle (.cyplug)" }];\n',
++        "QuickLoader 段加一行按钮")
++
++m = sub(m,
++        '            [self presentViewController:dp animated:YES completion:nil];\n'
++        '            return;\n'
++        '        } else if ([action isEqualToString:@"quickloader-open-sources"]) {\n',
++        '            [self presentViewController:dp animated:YES completion:nil];\n'
++        '            return;\n'
++        '        } else if ([action isEqualToString:@"quickloader-import-bundle"]) {\n'
++        '            [self presentPluginBundleImporter];\n'
++        '            return;\n'
++        '        } else if ([action isEqualToString:@"quickloader-open-sources"]) {\n',
++        "按钮分发")
++
++IMPORTER_METHODS = '''
++- (void)presentPluginBundleImporter
++{
++    UIAlertController *hint = [UIAlertController
++        alertControllerWithTitle:@"Import Plugin Bundle"
++                         message:@"Pick a .cyplug file: a ZIP with bundle.json at the top.\\n"
++                                 @"A script bundle goes straight into QuickLoader and runs on the next Apply Tweaks. "
++                                 @"A native bundle only stores its .m/.h sources — Cyanide builds its tweaks into the app, "
++                                 @"so those have to be compiled before they can run."
++                  preferredStyle:UIAlertControllerStyleAlert];
++    [hint addAction:[UIAlertAction actionWithTitle:@"Continue" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
++        (void)a;
++        NSArray<UTType *> *types = @[
++            UTTypeZIP,
++            [UTType typeWithFilenameExtension:@"cyplug"] ?: UTTypeData,
++        ];
++        UIDocumentPickerViewController *picker =
++            [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
++        settings_set_picker_mode(picker, @"pluginbundle");
++        picker.delegate = self;
++        picker.allowsMultipleSelection = NO;
++        [self presentViewController:picker animated:YES completion:nil];
++    }]];
++    [hint addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
++    [self presentViewController:hint animated:YES completion:nil];
++}
++
++// Extraction and validation run off the main thread; the sandbox copy keeps the
++// security-scoped access the picker callback opened, so the URL stays readable.
++- (void)handlePluginBundleImport:(NSURL *)url
++{
++    __weak typeof(self) weakSelf = self;
++    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
++        NSError *error = nil;
++        NSDictionary *info = nil;
++        BOOL ok = plugin_bundle_import(url, &info, &error);
++        dispatch_async(dispatch_get_main_queue(), ^{
++            __strong typeof(weakSelf) strongSelf = weakSelf;
++            if (!strongSelf) return;
++            [strongSelf.tableView reloadData];
++            NSString *message = nil;
++            if (!ok) {
++                message = error.localizedDescription ?: @"The bundle could not be imported.";
++            } else if ([info[@"needsBuild"] boolValue]) {
++                message = [NSString stringWithFormat:
++                           @"%@ %@ is stored in Documents/PluginBundles/%@.\\n"
++                           @"Its sources are not compiled and nothing is running: Cyanide's tweaks are built into the app. "
++                           @"Rebuild with SNOWFLAKES.md (or scripts/build_portable.sh) to get it in.",
++                           info[@"name"], info[@"version"], info[@"id"]];
++            } else {
++                message = [NSString stringWithFormat:
++                           @"%@ %@ is loaded into QuickLoader. Run Apply Tweaks to use it.",
++                           info[@"name"], info[@"version"]];
++            }
++            UIAlertController *ac = [UIAlertController
++                alertControllerWithTitle:(ok ? @"Bundle Imported" : @"Bundle Refused")
++                                 message:message
++                          preferredStyle:UIAlertControllerStyleAlert];
++            [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
++            [strongSelf presentViewController:ac animated:YES completion:nil];
++        });
++    });
++}
++
++'''
++m = sub(m,
++        '- (void)presentPasscodeBackupExporter\n{\n',
++        IMPORTER_METHODS + '- (void)presentPasscodeBackupExporter\n{\n',
++        "导入器与处理函数")
++
++m = sub(m,
++        '    // =========================================================================\n'
++        '    // QuickLoader (JS text filter)\n',
++        '    if ([mode isEqualToString:@"pluginbundle"]) {\n'
++        '        [self handlePluginBundleImport:url];\n'
++        '        return;\n'
++        '    }\n\n'
++        '    // =========================================================================\n'
++        '    // QuickLoader (JS text filter)\n',
++        "picker 回调分支")
++write(SVC_M, m)
++
++
++# ---------------------------------------------------------------- 4. 中文包
++# 仓库约定：界面上出现的英文文案都要在 zh-Hans 里有一行；zh 包允许比 de 包多。
++ZH = os.path.join(ROOT, "Localization-zh-Hans.plist")
++z = read(ZH)
++z = sub(z,
++        '\t\t<key>Roundness</key>\n\t\t<string>圆度</string>\n',
++        '\t\t<key>Roundness</key>\n\t\t<string>圆度</string>\n'
++        '\t\t<key>Snowflakes</key>\n\t\t<string>雪花</string>\n'
++        '\t\t<key>Import Plugin Bundle (.cyplug)</key>\n\t\t<string>导入插件包（.cyplug）</string>\n'
++        '\t\t<key>Import Plugin Bundle</key>\n\t\t<string>导入插件包</string>\n'
++        '\t\t<key>Bundle Imported</key>\n\t\t<string>插件包已导入</string>\n'
++        '\t\t<key>Bundle Refused</key>\n\t\t<string>插件包被拒绝</string>\n'
++        '\t\t<key>Density</key>\n\t\t<string>密度</string>\n'
++        '\t\t<key>Flake size</key>\n\t\t<string>雪花大小</string>\n'
++        '\t\t<key>Also on the Lock Screen</key>\n\t\t<string>锁屏也下雪</string>\n'
++        '\t\t<key>Snow falls over the Home Screen: flakes drift down, sway, spin and fade. '
++        'It is one layer in SpringBoard, animated by CoreAnimation, so nothing keeps running while it snows. '
++        'Run Cyanide after changing these; a respring takes the snow away until the next run.</key>\n'
++        '\t\t<string>雪落在主屏上：雪花飘下、摇摆、旋转、淡出。它就是 SpringBoard 里的一个图层，'
++        '由 CoreAnimation 驱动，所以下雪期间没有任何东西在跑。改完参数要再 Run 一次 Cyanide；'
++        'respring 会把雪收走，直到下次 Run。</string>\n',
++        "中文语言包")
++write(ZH, z)
++
++print("OK：源码接入完成")
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/Cyanide/docs/DocsViewController.m ./Cyanide/docs/DocsViewController.m
+--- /tmp/orig/Cyanide-terminus-main/Cyanide/docs/DocsViewController.m	2026-12-31 22:28:54.000000000 +0800
++++ ./Cyanide/docs/DocsViewController.m	2027-01-01 17:23:38.213047000 +0800
+@@ -572,7 +572,7 @@
+                            @"build/. Sideload, test on device, attach Log-tab output to your "
+                            @"PR." },
+                @{ @"kind": @"prose",
+-                  @"text": @"Source and issues: https://github.com/kolbicz/Cyanide-terminus" },
++                  @"text": @"Source and issues: https://github.com/jxcaxtc/cyanide--2-way" },
+            ]},
+     ];
+ }
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/Cyanide/installer/HomeViewController.m ./Cyanide/installer/HomeViewController.m
+--- /tmp/orig/Cyanide-terminus-main/Cyanide/installer/HomeViewController.m	2026-12-31 22:28:54.000000000 +0800
++++ ./Cyanide/installer/HomeViewController.m	2027-01-01 17:23:38.202814000 +0800
+@@ -26,8 +26,8 @@
+     return [NSString stringWithUTF8String:value];
+ }
+ 
+-static NSString * const kGitHubIssuesURL = @"https://github.com/kolbicz/Cyanide-terminus/issues";
+-static NSString * const kGitHubRepoURL   = @"https://github.com/kolbicz/Cyanide-terminus";
++static NSString * const kGitHubIssuesURL = @"https://github.com/jxcaxtc/cyanide--2-way/issues";
++static NSString * const kGitHubRepoURL   = @"https://github.com/jxcaxtc/cyanide--2-way";
+ 
+ NSString * const kHomeShowsGetStarted = @"HomeShowsGetStarted";
+ 
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/Cyanide/installer/JSTweakDocsViewController.m ./Cyanide/installer/JSTweakDocsViewController.m
+--- /tmp/orig/Cyanide-terminus-main/Cyanide/installer/JSTweakDocsViewController.m	2026-12-31 22:28:54.000000000 +0800
++++ ./Cyanide/installer/JSTweakDocsViewController.m	2027-01-01 17:24:00.135949000 +0800
+@@ -60,9 +60,26 @@
+ 
+ - (void)buildTweakDocsInStack:(UIStackView *)stack
+ {
+-    [stack addArrangedSubview:[self introCard:@"Build JavaScript Tweaks"
+-                                        body:@"Write .js scripts that run inside SpringBoard through Cyanide's RemoteCall bridge. Publish them as a source repo or load them locally with QuickLoader."
+-                                      credit:@"JavaScript engine contributed by @MinePlayer16"]];
++    [stack addArrangedSubview:[self introCard:@"Write Your Own Plugins"
++                                        body:@"Two ways in. QuickLoader runs a plain .js file you pick from Files. A .cyplug bundle is a ZIP with a bundle.json manifest, imported from the QuickLoader page with all of its rules checked before anything is written to disk. Either way the code runs inside SpringBoard through the RemoteCall bridge. This guide is maintained by this fork, so it describes exactly what this build accepts."
++                                      credit:@"JavaScript engine by @MinePlayer16; bundle format by this fork"]];
++
++    [stack addArrangedSubview:[self docCard:@"Plugin Bundle (.cyplug)"
++        body:@"A .cyplug file is a ZIP whose root holds bundle.json. Cyanide validates the whole archive first: if one rule fails, nothing is installed.\n\n"
++              "Rules this build enforces:\n"
++              "1. Extension .cyplug or .zip, archive at most 8 MiB.\n"
++              "2. bundle.json at the root, UTF-8, at most 64 KiB. A single wrapping folder is also accepted, one level only.\n"
++              "3. spec must be the number 1. id is reverse-domain, lower case, two or more dot-separated parts of [a-z0-9-], each starting and ending with a letter or digit, 32 characters per part, 96 in total. id becomes the install folder name and the registry key.\n"
++              "4. name 1-48 characters, version like 1.0 or 1.2.3 with pure numeric parts of at most 6 digits.\n"
++              "5. kind is script or native. The only two values.\n"
++              "6. script needs entry (default main.js): relative, .js, present, UTF-8, non-empty after trimming.\n"
++              "7. native needs at least one .m. Sources are stored and listed only, never compiled or executed on the phone.\n"
++              "8. No symlinks. Paths stay relative: no leading slash, no \"..\", no colon, no backslash. Each path component uses [A-Za-z0-9._-] and at most 96 characters.\n"
++              "9. At most 256 files, directory depth 4. entry at most 512 KiB, every other file at most 2 MiB, empty files rejected.\n"
++              "10. No build output: .dylib .so .a .o .framework .deb .ipa .app .xcarchive .dSYM .macho .arm64 .arm64e .bundle .plist are refused.\n"
++              "11. If files is present it is strict mode: every listed path must match its sha256 and unlisted files are refused. Otherwise the sha256 list is only recorded.\n"
++              "12. Reinstalling an existing id needs \"replace\": true. A failed import deletes its staging folder and leaves the registry untouched.\n\n"
++              "Installs land in Documents/PluginBundles/<id>/ and are listed in NSUserDefaults under PluginBundlesRegistry, so you can inspect or delete them in the Files app."]];
+ 
+     [stack addArrangedSubview:[self docCard:@"Writing a Tweak"
+         body:@"A tweak is a plain .js file that runs inside JavaScriptCore. 64-bit pointers are passed as hex strings (e.g. \"0x105f2a000\"). Wrap your code in an IIFE:\n\n"
+@@ -286,8 +303,8 @@
+ - (NSString *)tweakMarkdown
+ {
+     return
+-    @"# Cyanide JavaScript Tweak Documentation\n\n"
+-    "JavaScript engine contributed by @MinePlayer16.\n\n"
++    @"# Cyanide Plugin Documentation (fork)\n\n"
++    "JavaScript engine contributed by @MinePlayer16. Bundle format maintained by this fork.\n\n"
+     "---\n\n"
+     "## Writing a Tweak\n\n"
+     "A tweak is a plain .js file that runs inside JavaScriptCore. 64-bit pointers are hex strings. Wrap code in an IIFE:\n\n"
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/Cyanide/installer/PackageCatalog.m ./Cyanide/installer/PackageCatalog.m
+--- /tmp/orig/Cyanide-terminus-main/Cyanide/installer/PackageCatalog.m	2026-12-31 22:28:54.000000000 +0800
++++ ./Cyanide/installer/PackageCatalog.m	2027-01-01 16:48:36.988597000 +0800
 @@ -440,6 +440,21 @@
                                            isNew:YES];
          circleIcons.settingsSection = kSecCircleIcons;
@@ -31,10 +556,26 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
              autoClose,
              carPlayWithoutSiri,
              quickLoader,
-diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/Localization-zh-Hans.plist clean/Cyanide-terminus-main/Cyanide/Localization-zh-Hans.plist
---- orig/Cyanide-terminus-main/Cyanide/Localization-zh-Hans.plist	2026-12-31 22:28:54.000000000 +0800
-+++ clean/Cyanide-terminus-main/Cyanide/Localization-zh-Hans.plist	2027-01-01 16:50:22.351267401 +0800
-@@ -1957,6 +1957,24 @@
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/Cyanide/Localization-zh-Hans.plist ./Cyanide/Localization-zh-Hans.plist
+--- /tmp/orig/Cyanide-terminus-main/Cyanide/Localization-zh-Hans.plist	2026-12-31 22:28:54.000000000 +0800
++++ ./Cyanide/Localization-zh-Hans.plist	2027-01-01 17:24:44.263358000 +0800
+@@ -463,13 +463,13 @@
+ 		</dict>
+ 		<dict>
+ 			<key>pattern</key>
+-			<string>(?s)^Not supported yet: (.+?) on iOS (.+?) \((.+?)\)\.\n\nOn iOS 27, Cyanide only runs on exact device and build pairs it has kernel offsets for\. This one isn't included yet\.\n\nThe supported list is at github\.com/kolbicz/Cyanide-terminus\.$</string>
++			<string>(?s)^Not supported yet: (.+?) on iOS (.+?) \((.+?)\)\.\n\nOn iOS 27, Cyanide only runs on exact device and build pairs it has kernel offsets for\. This one isn't included yet\.\n\nThe supported list is at github\.com/jxcaxtc/cyanide--2-way\.$</string>
+ 			<key>template</key>
+ 			<string>尚不支持：$1，iOS $2（$3）。
+ 
+ 在 iOS 27 上，Cyanide 只能在已有内核偏移量的设备与构建版本组合上运行。你的组合尚未收录。
+ 
+-支持列表见 github.com/kolbicz/Cyanide-terminus。</string>
++支持列表见 github.com/jxcaxtc/cyanide--2-way。</string>
+ 		</dict>
+ 		<dict>
+ 			<key>pattern</key>
+@@ -1957,6 +1957,28 @@
  		<string>数值最大时图标为圆形。数值越低,越接近原本的形状;图标无法比原本更方。更改后请运行 Cyanide。</string>
  		<key>Roundness</key>
  		<string>圆度</string>
@@ -44,6 +585,10 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +		<string>导入插件包（.cyplug）</string>
 +		<key>Import Plugin Bundle</key>
 +		<string>导入插件包</string>
++		<key>Pick a .cyplug file: a ZIP with bundle.json at the top.
++A script bundle goes straight into QuickLoader and runs on the next Apply Tweaks. A native bundle only stores its .m/.h sources — Cyanide builds its tweaks into the app, so those have to be compiled before they can run.</key>
++		<string>选一个 .cyplug 文件：根目录里有 bundle.json 的 ZIP。
++脚本包会直接进 QuickLoader，下次点“应用插件”就跑；原生包只存它的 .m/.h 源码——Cyanide 把插件都编进了 App 本体，所以得先编译才能跑。</string>
 +		<key>Bundle Imported</key>
 +		<string>插件包已导入</string>
 +		<key>Bundle Refused</key>
@@ -59,9 +604,20 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
  		<key>No longer part of Cyanide.</key>
  		<string>已不再包含在 Cyanide 中。</string>
  		<key>Close jinsb if it is open, then respring (or reboot) and reopen Cyanide. jinsb leaves SpringBoard exception handlers behind.</key>
-diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/SettingsViewController.h clean/Cyanide-terminus-main/Cyanide/SettingsViewController.h
---- orig/Cyanide-terminus-main/Cyanide/SettingsViewController.h	2026-12-31 22:28:54.000000000 +0800
-+++ clean/Cyanide-terminus-main/Cyanide/SettingsViewController.h	2027-01-01 16:50:22.268267660 +0800
+@@ -3029,8 +3051,8 @@
+ 		<string>参与贡献</string>
+ 		<key>Build with ./scripts/build.sh — the IPA is packaged under build/. Sideload, test on device, attach Log-tab output to your PR.</key>
+ 		<string>使用 ./scripts/build.sh 构建，IPA 会打包到 build/ 下。侧载并在设备上测试，然后将“日志”标签页的输出附到你的 PR 中。</string>
+-		<key>Source and issues: https://github.com/kolbicz/Cyanide-terminus</key>
+-		<string>源代码和问题反馈：https://github.com/kolbicz/Cyanide-terminus</string>
++		<key>Source and issues: https://github.com/jxcaxtc/cyanide--2-way</key>
++		<string>源代码和问题反馈：https://github.com/jxcaxtc/cyanide--2-way</string>
+ 		<key>The new file is too large for a durable recovery preimage.</key>
+ 		<string>新文件过大，无法创建可靠的恢复备份。</string>
+ 		<key>The file was replaced while it was being opened. Nothing was changed; reload and try again.</key>
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/Cyanide/SettingsViewController.h ./Cyanide/SettingsViewController.h
+--- /tmp/orig/Cyanide-terminus-main/Cyanide/SettingsViewController.h	2026-12-31 22:28:54.000000000 +0800
++++ ./Cyanide/SettingsViewController.h	2027-01-01 16:48:36.885169000 +0800
 @@ -49,6 +49,7 @@
      SectionCarrierAlias,
      SectionCylinder,
@@ -81,9 +637,9 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
  extern NSString * const kSettingsSwitcherAutoCloseBundles;
  // Launch Options: Installer toggles apply at once when kernel access is saved.
  extern NSString * const kSettingsInstallRightAway;
-diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/SettingsViewController.m clean/Cyanide-terminus-main/Cyanide/SettingsViewController.m
---- orig/Cyanide-terminus-main/Cyanide/SettingsViewController.m	2026-12-31 22:28:54.000000000 +0800
-+++ clean/Cyanide-terminus-main/Cyanide/SettingsViewController.m	2027-01-01 16:50:22.347267413 +0800
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/Cyanide/SettingsViewController.m ./Cyanide/SettingsViewController.m
+--- /tmp/orig/Cyanide-terminus-main/Cyanide/SettingsViewController.m	2026-12-31 22:28:54.000000000 +0800
++++ ./Cyanide/SettingsViewController.m	2027-01-01 17:23:38.244107000 +0800
 @@ -67,6 +67,8 @@
  #import "tweaks/carrier_alias.h"
  #import "tweaks/cylinder.h"
@@ -145,6 +701,15 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
              kSettingsSnowBoardLiteEnabled,
              kSettingsDSDisableAppLibrary,
              kSettingsDSDisableIconFlyIn,
+@@ -3224,7 +3250,7 @@
+             @"Not supported yet: %s on iOS %@ (%s).\n\n"
+              "On iOS 27, Cyanide only runs on exact device and build pairs it "
+              "has kernel offsets for. This one isn't included yet.\n\n"
+-             "The supported list is at github.com/kolbicz/Cyanide-terminus.",
++             "The supported list is at github.com/jxcaxtc/cyanide--2-way.",
+             machine, version, build];
+     }
+     if (settings_legacy_release_supported()) {
 @@ -9356,6 +9382,20 @@
      return ok;
  }
@@ -204,15 +769,22 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
          kSettingsCylinderEffect: @"Cube",
          kSettingsSwitcherAutoCloseBundles: @"",
          kSettingsInstallRightAway: @YES,
-@@ -10830,6 +10894,7 @@
+@@ -10830,6 +10894,14 @@
              BOOL runCarrierAlias = settings_enabled_tweak_should_run(d, kSettingsCarrierAliasEnabled, springBoardPendingOnly);
              BOOL runCylinder = settings_enabled_tweak_should_run(d, kSettingsCylinderEnabled, springBoardPendingOnly);
              BOOL runCircleIcons = settings_enabled_tweak_should_run(d, kSettingsCircleIconsEnabled, springBoardPendingOnly);
 +            BOOL runSnowflakes = settings_enabled_tweak_should_run(d, kSettingsSnowflakesEnabled, springBoardPendingOnly);
++            // Enabled, but SpringBoard has no snow layer under that name --
++            // after a respring, after a run that failed to find the Home Screen
++            // window, or when the "applied" flag outlived the layer. Put it back
++            // rather than trusting the flag.
++            if (!runSnowflakes && [d boolForKey:kSettingsSnowflakesEnabled] &&
++                g_springboard_rc_ready && !snowflakes_is_running_in_session())
++                runSnowflakes = YES;
              BOOL runThemer = settings_enabled_tweak_should_run(d, kSettingsThemerEnabled, springBoardPendingOnly);
              BOOL runSnowBoardLite = settings_enabled_tweak_should_run(d, kSettingsSnowBoardLiteEnabled, springBoardPendingOnly);
              BOOL runLiveWP = settings_enabled_tweak_should_run(d, kSettingsLiveWPEnabled, springBoardPendingOnly);
-@@ -10864,7 +10929,7 @@
+@@ -10864,7 +10936,7 @@
                  forceSpringBoardRefresh = NO;
                  if (runCarPlaySiri) resetPowercuff = NO;
              }
@@ -221,7 +793,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
              BOOL needsSpringBoard = needsSpringBoardWork || forceSpringBoardRefresh;
              if (oneConnection && needsSpringBoard && runPowercuff && !settings_tweak_needs_apply(kSettingsPowercuffEnabled)) {
                  runPowercuff = NO;   // a full run; it's still in effect
-@@ -10910,6 +10975,7 @@
+@@ -10910,6 +10982,7 @@
              if (runCarrierAlias) total++;
              if (runCylinder) total++;
              if (runCircleIcons) total++;
@@ -229,7 +801,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
              if (runStageStrip) total++;
              if (runFastLockXLite) total++;
              if (runQuickLoader) total++;
-@@ -10935,6 +11001,7 @@
+@@ -10935,6 +11008,7 @@
              if (runCarrierAlias) [enabledTweaks addObject:@"carrier-alias"];
              if (runCylinder) [enabledTweaks addObject:@"cylinder"];
              if (runCircleIcons) [enabledTweaks addObject:@"circle icons"];
@@ -237,7 +809,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
              if (runGravityLite) [enabledTweaks addObject:[NSString stringWithFormat:@"gravity(%ld%%)", (long)[d integerForKey:kSettingsGravityLiteMagnitudePct]]];
              if (runCarPlaySiri) [enabledTweaks addObject:@"carplay-without-siri"];
              if (runPowercuff) [enabledTweaks addObject:[NSString stringWithFormat:@"power(%@)", [d stringForKey:kSettingsPowercuffLevel] ?: @"nominal"]];
-@@ -12091,6 +12158,19 @@
+@@ -12091,6 +12165,19 @@
                          runCompletionMessage = sessionLost;
                          return;
                      }
@@ -257,7 +829,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
                      // After the layout steps, which rebuild the pages' icons.
                      if ([d boolForKey:kSettingsDSDoubleTapToLock] &&
                          settings_tweak_is_applied(kSettingsDSDoubleTapToLock)) {
-@@ -16103,6 +16183,7 @@
+@@ -16103,6 +16190,7 @@
      }
  
      [rows addObject:@{ @"kind": @"button", @"action": @"quickloader-run-js", @"title": @"Select .js File" }];
@@ -265,7 +837,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
      [rows addObject:@{ @"kind": @"button", @"action": @"quickloader-open-sources", @"title": @"Browse Sources" }];
  
      if (filename) {
-@@ -17938,6 +18019,30 @@
+@@ -17938,6 +18026,30 @@
      ];
  }
  
@@ -296,7 +868,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
  - (void)presentCylinderPicker
  {
      __weak typeof(self) weakSelf = self;
-@@ -18171,6 +18276,7 @@
+@@ -18171,6 +18283,7 @@
          case SectionCarrierAlias: return self.carrierAliasRows;
          case SectionCylinder: return self.cylinderRows;
          case SectionCircleIcons: return self.circleIconsRows;
@@ -304,7 +876,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
          case SectionLiveWP: return self.liveWPRows;
          case SectionQuickLoader: return self.quickLoaderRows;
          case SectionRepoTweaks: return self.repoTweaksRows;
-@@ -18202,6 +18308,7 @@
+@@ -18202,6 +18315,7 @@
          @{ @"title": @"Carrier Alias",      @"icon": @"simcard.2",                           @"color": [UIColor systemGreenColor],  @"section": @(SectionCarrierAlias) },
          @{ @"title": @"Cylinder",           @"icon": @"cube.transparent",                    @"color": [UIColor systemIndigoColor], @"section": @(SectionCylinder) },
          @{ @"title": @"Circle Icons",       @"icon": @"circle.grid.3x3.fill",                @"color": [UIColor systemTealColor],   @"section": @(SectionCircleIcons) },
@@ -312,7 +884,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
          @{ @"title": @"Location Simulator", @"icon": @"location.fill",                       @"color": [UIColor systemGreenColor],  @"section": @(SectionLocationSim) },
          @{ @"title": @"SnowBoard Lite",     @"icon": @"square.stack.3d.up.fill",             @"color": [UIColor systemCyanColor],   @"section": @(SectionSnowBoardLite) },
          @{ @"title": @"LiveWP",             @"icon": @"play.rectangle.fill",                 @"color": [UIColor systemPurpleColor], @"section": @(SectionLiveWP) },
-@@ -18537,6 +18644,10 @@
+@@ -18537,6 +18651,10 @@
      if (s == SectionCircleIcons) {
          return CyanideLocalized(@"At the highest value icons are circles. Lower values keep more of their usual shape; icons can't be squarer than usual. Run Cyanide after changing it.");
      }
@@ -323,7 +895,16 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
      if (s == SectionCarrierAlias) {
          return @"Shows your own names for your carriers. A name follows the carrier, not the SIM slot, so it stays right when eSIMs trade places. "
                 @"Only the label changes; service and signal are untouched.\n\n"
-@@ -19142,6 +19253,74 @@
+@@ -18952,7 +19070,7 @@
+ 
+ - (void)openReleasesPage
+ {
+-    NSURL *url = [NSURL URLWithString:@"https://github.com/kolbicz/Cyanide-terminus/releases"];
++    NSURL *url = [NSURL URLWithString:@"https://github.com/jxcaxtc/cyanide--2-way/releases"];
+     if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+ }
+ 
+@@ -19142,6 +19260,70 @@
      [self presentViewController:hint animated:YES completion:nil];
  }
  
@@ -332,9 +913,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +{
 +    UIAlertController *hint = [UIAlertController
 +        alertControllerWithTitle:@"Import Plugin Bundle"
-+                         message:@"Pick a .cyplug file: a ZIP with bundle.json at the top.
-+
-+"
++                         message:@"Pick a .cyplug file: a ZIP with bundle.json at the top.\n"
 +                                 @"A script bundle goes straight into QuickLoader and runs on the next Apply Tweaks. "
 +                                 @"A native bundle only stores its .m/.h sources — Cyanide builds its tweaks into the app, "
 +                                 @"so those have to be compiled before they can run."
@@ -374,9 +953,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +                message = error.localizedDescription ?: @"The bundle could not be imported.";
 +            } else if ([info[@"needsBuild"] boolValue]) {
 +                message = [NSString stringWithFormat:
-+                           @"%@ %@ is stored in Documents/PluginBundles/%@.
-+
-+"
++                           @"%@ %@ is stored in Documents/PluginBundles/%@.\n"
 +                           @"Its sources are not compiled and nothing is running: Cyanide's tweaks are built into the app. "
 +                           @"Rebuild with SNOWFLAKES.md (or scripts/build_portable.sh) to get it in.",
 +                           info[@"name"], info[@"version"], info[@"id"]];
@@ -398,7 +975,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
  - (void)presentPasscodeBackupExporter
  {
      NSUInteger backups = settings_passcode_theme_backup_count();
-@@ -20132,6 +20311,11 @@
+@@ -20132,6 +20314,11 @@
      }
  
  
@@ -410,7 +987,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
      // =========================================================================
      // QuickLoader (JS text filter)
      // =========================================================================
-@@ -23625,6 +23809,9 @@
+@@ -23625,6 +23812,9 @@
              dp.delegate = self;
              [self presentViewController:dp animated:YES completion:nil];
              return;
@@ -420,9 +997,9 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
          } else if ([action isEqualToString:@"quickloader-open-sources"]) {
              [self selectBottomTabNamed:@"Sources"];
              return;
-diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.h clean/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.h
---- orig/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.h	1970-01-01 07:30:00.000000000 +0730
-+++ clean/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.h	2027-01-01 16:50:22.202267866 +0800
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.h ./Cyanide/tweaks/plugin_bundle.h
+--- /tmp/orig/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.h	1970-01-01 07:30:00.000000000 +0730
++++ ./Cyanide/tweaks/plugin_bundle.h	2027-01-01 16:48:36.764227000 +0800
 @@ -0,0 +1,44 @@
 +//
 +//  plugin_bundle.h
@@ -468,10 +1045,10 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +BOOL plugin_bundle_remove(NSString *bundleID);
 +
 +#endif /* plugin_bundle_h */
-diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.m clean/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.m
---- orig/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.m	1970-01-01 07:30:00.000000000 +0730
-+++ clean/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.m	2027-01-01 16:50:22.206267853 +0800
-@@ -0,0 +1,548 @@
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.m ./Cyanide/tweaks/plugin_bundle.m
+--- /tmp/orig/Cyanide-terminus-main/Cyanide/tweaks/plugin_bundle.m	1970-01-01 07:30:00.000000000 +0730
++++ ./Cyanide/tweaks/plugin_bundle.m	2027-01-01 17:10:17.274425000 +0800
+@@ -0,0 +1,592 @@
 +//
 +//  plugin_bundle.m
 +//  Cyanide
@@ -859,6 +1436,90 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +
 +#pragma mark - Import
 +
++// Validation phase, split out of plugin_bundle_import so every refusal can
++// return early. ARC forbids a goto that jumps over the initialisation of a
++// strong variable, which is exactly what one goto-cleanup block does - so the
++// refusal paths are plain early returns instead.
++static NSError *pb_inspect(NSString *staging,
++                           NSDictionary **outManifest,
++                           NSString **outContentRoot,
++                           NSString **outBundleID,
++                           NSString **outKind,
++                           NSString **outEntryPath,
++                           NSString **outScript)
++{
++    NSError *failure = nil;
++    NSString *manifestPath = nil;
++    if (!pb_check_tree(staging, &manifestPath, &failure)) {
++        return failure ?: [NSError errorWithDomain:kPluginBundleErrorDomain
++                                             code:19
++                                         userInfo:@{NSLocalizedDescriptionKey:
++                                                        @"No bundle.json at the top of the archive."}];
++    }
++
++    NSData *manifestData = [NSData dataWithContentsOfFile:manifestPath];
++    if (!manifestData || manifestData.length > 64 * 1024) {
++        pb_fail(&failure, 19, @"bundle.json is missing or larger than 64 KiB.");
++        return failure;
++    }
++    id parsed = [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:NULL];
++    if (![parsed isKindOfClass:NSDictionary.class]) {
++        pb_fail(&failure, 18, @"bundle.json is not a JSON object.");
++        return failure;
++    }
++    NSDictionary *manifest = (NSDictionary *)parsed;
++
++    // Validation runs against the folder that actually holds the manifest.
++    NSString *contentRoot = manifestPath.stringByDeletingLastPathComponent;
++    NSString *entryPath = nil;
++    if (!pb_manifest_valid(manifest, contentRoot, &entryPath, &failure)) return failure;
++
++    NSString *bundleID = pb_string(manifest[@"id"], kPluginBundleMaxIDLength, NO);
++    NSString *kind = pb_string(manifest[@"kind"], 16, NO);
++    if (bundleID.length == 0 || kind.length == 0) {
++        pb_fail(&failure, 20, @"bundle.json has no usable \"id\" or \"kind\".");
++        return failure;
++    }
++
++    // A script is read before the tree moves, so a bad script leaves nothing
++    // behind.
++    NSString *script = nil;
++    if ([kind isEqualToString:@"script"]) {
++        NSData *scriptData = [NSData dataWithContentsOfFile:
++                              [contentRoot stringByAppendingPathComponent:entryPath]];
++        if (!scriptData || scriptData.length > kPluginBundleMaxScriptBytes) {
++            pb_fail(&failure, 44, @"%@ could not be read or is larger than %lu KiB.",
++                    entryPath, (unsigned long)(kPluginBundleMaxScriptBytes / 1024));
++            return failure;
++        }
++        script = [[NSString alloc] initWithData:scriptData encoding:NSUTF8StringEncoding];
++        if (script.length == 0) {
++            pb_fail(&failure, 45, @"%@ is not UTF-8 text.", entryPath);
++            return failure;
++        }
++    }
++
++    if (outManifest) *outManifest = manifest;
++    if (outContentRoot) *outContentRoot = contentRoot;
++    if (outBundleID) *outBundleID = bundleID;
++    if (outKind) *outKind = kind;
++    if (outEntryPath) *outEntryPath = entryPath;
++    if (outScript) *outScript = script;
++    return nil;
++}
++
++// One refusal exit: report the reason and drop the staging directory, so a
++// refused bundle leaves nothing behind.
++static BOOL pb_give_up(NSError **error, NSError *failure, NSFileManager *fm, NSString *staging)
++{
++    if (error) {
++        if (failure) *error = failure;
++        else pb_fail(error, 99, @"The bundle was refused.");
++    }
++    [fm removeItemAtPath:staging error:NULL];
++    return NO;
++}
++
 +BOOL plugin_bundle_import(NSURL *archiveURL, NSDictionary **outInfo, NSError **error)
 +{
 +    if (outInfo) *outInfo = nil;
@@ -878,7 +1539,8 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +        return NO;
 +    }
 +    if (archiveBytes > kPluginBundleMaxArchiveBytes) {
-+        pb_fail(error, 13, @"The bundle is %llu bytes; the limit is %llu.", archiveBytes, kPluginBundleMaxArchiveBytes);
++        pb_fail(error, 13, @"The bundle is %llu bytes; the limit is %llu.",
++                archiveBytes, kPluginBundleMaxArchiveBytes);
 +        return NO;
 +    }
 +
@@ -900,36 +1562,16 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +        return NO;
 +    }
 +
-+    NSError *failure = nil;
-+    NSString *manifestPath = nil;
-+    NSString *entryPath = nil;
 +    NSDictionary *manifest = nil;
 +    NSString *contentRoot = nil;
 +    NSString *bundleID = nil;
 +    NSString *kind = nil;
-+    BOOL isScript = NO;
++    NSString *entryPath = nil;
 +    NSString *script = nil;
++    NSError *failure = pb_inspect(staging, &manifest, &contentRoot, &bundleID, &kind, &entryPath, &script);
++    if (failure) return pb_give_up(error, failure, fm, staging);
 +
-+    if (!pb_check_tree(staging, &manifestPath, &failure)) goto refuse;
-+    NSData *manifestData = [NSData dataWithContentsOfFile:manifestPath];
-+    if (!manifestData || manifestData.length > 64 * 1024) {
-+        pb_fail(&failure, 19, @"bundle.json is missing or larger than 64 KiB.");
-+        goto refuse;
-+    }
-+    id parsed = [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:NULL];
-+    if (![parsed isKindOfClass:NSDictionary.class]) {
-+        pb_fail(&failure, 18, @"bundle.json is not a JSON object.");
-+        goto refuse;
-+    }
-+    manifest = (NSDictionary *)parsed;
-+
-+    // Validation runs against the folder that actually holds the manifest.
-+    contentRoot = manifestPath.stringByDeletingLastPathComponent;
-+    if (!pb_manifest_valid(manifest, contentRoot, &entryPath, &failure)) goto refuse;
-+
-+    bundleID = pb_string(manifest[@"id"], kPluginBundleMaxIDLength, NO);
-+    kind = pb_string(manifest[@"kind"], 16, NO);
-+    isScript = [kind isEqualToString:@"script"];
++    BOOL isScript = [kind isEqualToString:@"script"];
 +
 +    // Installing over a different bundle with the same id is a decision, not a
 +    // side effect: it needs "replace": true in the manifest.
@@ -938,23 +1580,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +        pb_fail(&failure, 43,
 +                @"%@ %@ is already installed. Give the new one another id, or set \"replace\": true.",
 +                manifest[@"name"], existing[@"version"] ?: @"?");
-+        goto refuse;
-+    }
-+
-+    // A script is read and handed over before the tree moves, so a bad script
-+    // leaves nothing behind.
-+    if (isScript) {
-+        NSData *scriptData = [NSData dataWithContentsOfFile:[contentRoot stringByAppendingPathComponent:entryPath]];
-+        if (!scriptData || scriptData.length > kPluginBundleMaxScriptBytes) {
-+            pb_fail(&failure, 44, @"%@ could not be read or is larger than %lu KiB.",
-+                    entryPath, (unsigned long)(kPluginBundleMaxScriptBytes / 1024));
-+            goto refuse;
-+        }
-+        script = [[NSString alloc] initWithData:scriptData encoding:NSUTF8StringEncoding];
-+        if (script.length == 0) {
-+            pb_fail(&failure, 45, @"%@ is not UTF-8 text.", entryPath);
-+            goto refuse;
-+        }
++        return pb_give_up(error, failure, fm, staging);
 +    }
 +
 +    NSString *destination = [root stringByAppendingPathComponent:bundleID];
@@ -962,8 +1588,9 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +        [fm removeItemAtPath:destination error:NULL];
 +    }
 +    if (![fm moveItemAtPath:contentRoot toPath:destination error:&ioError]) {
-+        pb_fail(&failure, 46, @"Could not install into %@: %@", destination, ioError.localizedDescription);
-+        goto refuse;
++        pb_fail(&failure, 46, @"Could not install into %@: %@",
++                destination, ioError.localizedDescription);
++        return pb_give_up(error, failure, fm, staging);
 +    }
 +    [fm removeItemAtPath:staging error:NULL];
 +
@@ -990,8 +1617,8 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +        NSString *owner = [NSString stringWithFormat:@"bundle://%@", bundleID];
 +        if (!quickloader_save_repo_tweak(owner, bundleID, manifest[@"name"], script, @{})) {
 +            plugin_bundle_remove(bundleID);
-+            pb_fail(&failure, 47, @"QuickLoader refused the script (it may be empty).");
-+            goto refuse;
++            pb_fail(error, 47, @"QuickLoader refused the script (it may be empty).");
++            return NO;
 +        }
 +        log_user("[BUNDLE] %s %s installed as a script; Run Apply Tweaks to use it.\n",
 +                 [manifest[@"name"] UTF8String], [manifest[@"version"] UTF8String]);
@@ -1013,16 +1640,10 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +        };
 +    }
 +    return YES;
-+
-+refuse:
-+    if (failure && error) *error = failure;
-+    else if (error) pb_fail(error, 99, @"The bundle was refused.");
-+    [fm removeItemAtPath:staging error:NULL];
-+    return NO;
 +}
-diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.h clean/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.h
---- orig/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.h	1970-01-01 07:30:00.000000000 +0730
-+++ clean/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.h	2027-01-01 16:50:22.192267897 +0800
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.h ./Cyanide/tweaks/snowflakes.h
+--- /tmp/orig/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.h	1970-01-01 07:30:00.000000000 +0730
++++ ./Cyanide/tweaks/snowflakes.h	2027-01-01 16:48:36.733994000 +0800
 @@ -0,0 +1,36 @@
 +//
 +//  snowflakes.h
@@ -1060,10 +1681,10 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +bool snowflakes_is_running_in_session(void);
 +
 +#endif /* snowflakes_h */
-diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.m clean/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.m
---- orig/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.m	1970-01-01 07:30:00.000000000 +0730
-+++ clean/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.m	2027-01-01 16:50:22.197267881 +0800
-@@ -0,0 +1,448 @@
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.m ./Cyanide/tweaks/snowflakes.m
+--- /tmp/orig/Cyanide-terminus-main/Cyanide/tweaks/snowflakes.m	1970-01-01 07:30:00.000000000 +0730
++++ ./Cyanide/tweaks/snowflakes.m	2027-01-01 17:23:15.822095000 +0800
+@@ -0,0 +1,509 @@
 +//
 +//  snowflakes.m
 +//  Cyanide
@@ -1105,6 +1726,7 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +
 +#import "snowflakes.h"
 +#import "remote_objc.h"
++#import "sb_walk.h"
 +#import "../LogTextView.h"
 +#import "../TaskRop/RemoteCall.h"
 +
@@ -1207,13 +1829,20 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +{
 +    uint64_t app = r_msg2_main(r_class("UIApplication"), "sharedApplication", 0, 0, 0, 0);
 +    if (!r_is_objc_ptr(app)) return 0;
-+    uint64_t windows = r_msg2_main(app, "windows", 0, 0, 0, 0);
-+    if (!r_is_objc_ptr(windows)) return 0;
-+    const uint64_t count = r_msg2_main(windows, "count", 0, 0, 0, 0);
 +    int written = 0;
-+    for (uint64_t i = 0; i < count && written < cap; i++) {
-+        uint64_t window = r_msg2_main(windows, "objectAtIndex:", i, 0, 0, 0);
-+        if (r_is_objc_ptr(window)) out[written++] = window;
++    uint64_t windows = r_msg2_main(app, "windows", 0, 0, 0, 0);
++    if (r_is_objc_ptr(windows)) {
++        const uint64_t count = r_msg2_main(windows, "count", 0, 0, 0, 0);
++        for (uint64_t i = 0; i < count && written < cap; i++) {
++            uint64_t window = r_msg2_main(windows, "objectAtIndex:", i, 0, 0, 0);
++            if (r_is_objc_ptr(window)) out[written++] = window;
++        }
++    }
++    // A scene-based SpringBoard can leave -windows empty. -keyWindow is the
++    // only handle UIKit still hands out then, and it is the window on screen.
++    if (written == 0) {
++        uint64_t key = r_msg2_main(app, "keyWindow", 0, 0, 0, 0);
++        if (r_is_objc_ptr(key)) out[written++] = key;
 +    }
 +    return written;
 +}
@@ -1432,6 +2061,44 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +// MARK: - Entry points
 +// ============================================================================
 +
++// The Home Screen window on iOS 27: anchor on an icon list and ask which window
++// it lives in. Reliable where hunting for SBHomeScreenView is not -- that view
++// sits deeper than two levels on some builds, and a wrong window would put the
++// snow behind the icons where nobody sees it.
++static uint64_t snow_home_window_from_icons(void)
++{
++    uint64_t lists[8] = {0};
++    const int n = sb_collect_views_in_windows_main(r_class("SBIconListView"), lists, 8);
++    for (int i = 0; i < n; i++) {
++        uint64_t window = r_msg2_main(lists[i], "window", 0, 0, 0, 0);
++        if (r_is_objc_ptr(window)) return window;
++    }
++    return 0;
++}
++
++static double snow_window_area(uint64_t window)
++{
++    if (!r_is_objc_ptr(window)) return 0;
++    SnowRect bounds = {0};
++    r_msg2_main_struct_ret(window, "bounds", &bounds, sizeof(bounds),
++                           NULL, 0, NULL, 0, NULL, 0, NULL, 0);
++    if (!(bounds.w >= 80 && bounds.h >= 80)) return 0;
++    return bounds.w * bounds.h;
++}
++
++// Last resort when no icon list answers: the biggest window is the one the user
++// is looking at.
++static uint64_t snow_largest_window(uint64_t *windows, int count)
++{
++    uint64_t best = 0;
++    double bestArea = 0;
++    for (int i = 0; i < count; i++) {
++        const double area = snow_window_area(windows[i]);
++        if (area > bestArea) { bestArea = area; best = windows[i]; }
++    }
++    return best;
++}
++
 +bool snowflakes_apply_in_session(long density, long sizePercent, bool onLockScreen)
 +{
 +    if (density < SNOWFLAKES_DENSITY_MIN || density > SNOWFLAKES_DENSITY_MAX)
@@ -1461,13 +2128,28 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +        return false;
 +    }
 +
++    const uint64_t anchored = snow_home_window_from_icons();
 +    int covered = 0;
 +    for (int i = 0; i < count; i++) {
-+        const bool home = snow_window_is_home(windows[i]);
++        const bool home = windows[i] == anchored || snow_window_is_home(windows[i]);
 +        const bool lock = onLockScreen && snow_window_is_lock(windows[i]);
 +        if (!home && !lock) continue;
 +        uint64_t layer = snow_layer_named(r_msg2_main(windows[i], "layer", 0, 0, 0, 0));
-+        if (snow_attach(windows[i], density, scale, cgImage, &layer)) covered++;
++        const bool ok = snow_attach(windows[i], density, scale, cgImage, &layer);
++        log_user("[SNOW] window %d (%s): %s\n", i, home ? "home" : "lock",
++                 ok ? "snow attached" : "could not attach");
++        if (ok) covered++;
++    }
++
++    if (covered == 0 && count > 0) {
++        // No Home Screen window answered: put the snow on the biggest window so
++        // it still lands where the user is looking instead of doing nothing.
++        uint64_t fallback = snow_largest_window(windows, count);
++        uint64_t layer = fallback ? snow_layer_named(r_msg2_main(fallback, "layer", 0, 0, 0, 0)) : 0;
++        if (r_is_objc_ptr(fallback) && snow_attach(fallback, density, scale, cgImage, &layer)) {
++            covered = 1;
++            log_user("[SNOW] No Home Screen window answered; snow is on the largest window.\n");
++        }
 +    }
 +
 +    if (covered == 0) {
@@ -1512,3 +2194,1244 @@ diff -ruN -x '*.pyc' -x cyanide-history.bundle -x apply_snowflakes.py orig/Cyani
 +            return true;
 +    return false;
 +}
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/Cyanide/UpdateChecker.m ./Cyanide/UpdateChecker.m
+--- /tmp/orig/Cyanide-terminus-main/Cyanide/UpdateChecker.m	2026-12-31 22:28:54.000000000 +0800
++++ ./Cyanide/UpdateChecker.m	2027-01-01 17:23:38.192453000 +0800
+@@ -6,9 +6,9 @@
+ #import "UpdateChecker.h"
+ #import "LogTextView.h"   // mirror printf into the chain log
+ 
+-static NSString * const kReleasesAPI             = @"https://api.github.com/repos/kolbicz/Cyanide-terminus/releases?per_page=20";
++static NSString * const kReleasesAPI             = @"https://api.github.com/repos/jxcaxtc/cyanide--2-way/releases?per_page=20";
+ // Opened instead of the feed's html_url when that isn't an https github.com link.
+-static NSString * const kReleasesPage            = @"https://github.com/kolbicz/Cyanide-terminus/releases";
++static NSString * const kReleasesPage            = @"https://github.com/jxcaxtc/cyanide--2-way/releases";
+ static NSString * const kUpdateSkippedVersionKey = @"installer.update.skippedVersion";
+ static NSString * const kUpdateSnoozeUntilKey    = @"installer.update.snoozeUntil";
+ static NSString * const kUpdateLastCheckAtKey    = @"installer.update.lastCheckAt";
+Binary files /tmp/orig/Cyanide-terminus-main/examples/snowflakes-1.0.cyplug and ./examples/snowflakes-1.0.cyplug differ
+Binary files /tmp/orig/Cyanide-terminus-main/examples/snowflakes-native-1.0.cyplug and ./examples/snowflakes-native-1.0.cyplug differ
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/.github/workflows/build-ipa.yml ./.github/workflows/build-ipa.yml
+--- /tmp/orig/Cyanide-terminus-main/.github/workflows/build-ipa.yml	1970-01-01 07:30:00.000000000 +0730
++++ ./.github/workflows/build-ipa.yml	2027-01-01 17:10:20.341755000 +0800
+@@ -0,0 +1,50 @@
++name: Build IPA
++
++on:
++  push:
++    branches: [ main ]
++  workflow_dispatch:
++
++concurrency:
++  group: build-${{ github.ref }}
++  cancel-in-progress: true
++
++jobs:
++  build:
++    # macOS is required: the project is an Xcode project and the toolchain that
++    # comes with it (clang, the iOS SDK, actool) is what builds this app.
++    # CODE_SIGNING_ALLOWED=NO, so no certificate or profile is needed: the IPA
++    # ships unsigned and AltStore / TrollStore / Sideloadly sign it on install.
++    runs-on: macos-latest
++    timeout-minutes: 45
++    steps:
++      - uses: actions/checkout@v4
++
++      - name: Show the toolchain
++        run: |
++          xcodebuild -version || true
++          xcrun --sdk iphoneos --show-sdk-version || true
++          ls -d /Applications/Xcode*.app 2>/dev/null || true
++
++      - name: Select the newest Xcode on the runner
++        run: |
++          newest="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)"
++          if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
++          xcodebuild -version
++          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
++
++      - name: Static tests that need no toolchain
++        run: |
++          python3 tests/plugin-bundle/test_plugin_bundle.py
++          python3 tests/snowflakes/test_snowflakes.py
++
++      - name: Build
++        run: bash scripts/build_portable.sh
++
++      - name: Upload IPA
++        uses: actions/upload-artifact@v4
++        with:
++          name: Cyanide-ipa
++          path: build/*.ipa
++          if-no-files-found: error
++          retention-days: 14
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/.gitignore ./.gitignore
+--- /tmp/orig/Cyanide-terminus-main/.gitignore	2026-12-31 22:28:54.000000000 +0800
++++ ./.gitignore	2027-01-01 16:59:42.965265000 +0800
+@@ -1,96 +1,4 @@
+-# Xcode
+-#
+-# gitignore contributors: remember to update Global/Xcode.gitignore, Objective-C.gitignore & Swift.gitignore
+-
+-## User settings
+-xcuserdata/
+-
+-## Obj-C/Swift specific
+-*.hmap
+-
+-## App packaging
+-*.ipa
+-*.dSYM.zip
+-*.dSYM
+-*.p12
+-*.p8
+-*.mobileprovision
+-
+-## Local build artifacts produced by scripts/build.sh
+-/build/
+-## Regenerated each build by scripts/gen-changelog.sh
+-/Cyanide/Changelog.plist
+-
+-## Cyanide diagnostic logs pulled from R2 (local mirror, not committed)
+-/logs/
+-/scripts/Baseband/log-*-stats.plist
+-
+-## Stray local research / orphaned Xcode dirs that should never be committed
+-/22D60__iPhone15,3/
+-/darksword-kexploit-fun.xcodeproj/
+-
+-## AI-agent docs (kept local, not pushed)
+-/CLAUDE.md
+-/AGENTS.md
+-
+-# CocoaPods
+-#
+-# We recommend against adding the Pods directory to your .gitignore. However
+-# you should judge for yourself, the pros and cons are mentioned at:
+-# https://guides.cocoapods.org/using/using-cocoapods.html#should-i-check-the-pods-directory-into-source-control
+-#
+-# Pods/
+-#
+-# Add this line if you want to avoid checking in source code from the Xcode workspace
+-# *.xcworkspace
+-
+-# Carthage
+-#
+-# Add this line if you want to avoid checking in source code from Carthage dependencies.
+-# Carthage/Checkouts
+-
+-Carthage/Build/
+-
+-# fastlane
+-#
+-# It is recommended to not store the screenshots in the git repo.
+-# Instead, use fastlane to re-generate the screenshots whenever they are needed.
+-# For more information about the recommended setup visit:
+-# https://docs.fastlane.tools/best-practices/source-control/#source-control
+-
+-fastlane/report.xml
+-fastlane/Preview.html
+-fastlane/screenshots/**/*.png
+-fastlane/test_output
++*.zip
++__pycache__/
+ .DS_Store
+-/kernels
+-Cyanide/resident/output/*.dylib
+-Cyanide/resident/output/*.thin
+-
+-# Build output
+-build/
+-
+-# Device panic logs (personal; keep local)
+-panic-full-*.ips
+-
+-# Device chain logs (contain kernel addresses; keep local)
+-chain-*.log
+-
+-# Internal stability/analysis notes (kernel offsets, device details; keep local)
+-CYANIDE_STABILITY_NOTES.md
+-
+-# Large local research artifacts — NEVER commit (multi-GB / big binaries)
+-*.ipsw
+-*.ips
+-kernelcache*
+-kc_*/
+-# Reference checkouts / disassembly dumps (local only)
+-cocoatop-ref/
+-lara-ref/
+-tools/
+-docs/
+-# Persistent live logs (contain kernel addresses; keep local)
+-logs/
+-
+-## Session build & extracted-firmware output (never commit)
+-/.work/
++*.pyc
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/PLUGIN-BUNDLE-FORMAT.md ./PLUGIN-BUNDLE-FORMAT.md
+--- /tmp/orig/Cyanide-terminus-main/PLUGIN-BUNDLE-FORMAT.md	1970-01-01 07:30:00.000000000 +0730
++++ ./PLUGIN-BUNDLE-FORMAT.md	2027-01-01 16:50:50.457055000 +0800
+@@ -0,0 +1,122 @@
++# 插件包格式：`.cyplug`
++
++这份文档就是规则本身。`Cyanide/tweaks/plugin_bundle.m` 是它的实现，
++`tools/cyplug/cyplug.py` 是同一套规则的参考实现（打包 / 校验都能在电脑上先跑一遍）。
++两者与本文冲突时，以本文为准。
++
++一句话：**`.cyplug` 就是一个 ZIP，根上放 `bundle.json`。**
++`kind: "script"` 的包进去就能用；`kind: "native"` 的包只存 `.m`/`.h` 源码，
++必须重新编译 Cyanide 才会生效——因为手机上没有编译器，编译好的二进制也不可能加载进这个 App。
++
++---
++
++## 一、目录长什么样
++
++```
++snow.cyplug  (ZIP)
++├── bundle.json          必需，UTF-8 JSON，≤ 64 KiB
++├── main.js              kind = "script" 时必需（或用 entry 指定别的 .js）
++├── assets/…             可选，脚本要用的图片等（单文件 ≤ 2 MiB）
++└── src/snowflakes.m      kind = "native" 时必需，至少一个 .m
++    src/snowflakes.h     可选
++```
++
++**用「文件」App 的“压缩”直接压一个文件夹也行**：如果根上没有 `bundle.json`，
++但整个包里只有一层文件夹，导入器会进去找一次。再深就不认了。
++
++---
++
++## 二、`bundle.json` 字段
++
++| 字段 | 必填 | 规则 |
++| --- | --- | --- |
++| `spec` | ✔ | 必须是数字 `1`。以后要改格式就加 2，旧 App 会直接拒绝新包，不会瞎猜。 |
++| `id` | ✔ | 反向域名，全小写：至少两段、每段 `[a-z0-9-]` 且首尾是字母数字、每段 ≤ 32 字符、总长 ≤ 96。**它同时是安装目录名和注册表键**，所以卡得很死。 |
++| `name` | ✔ | 1–48 字符，显示用。 |
++| `version` | ✔ | `1.0` 或 `1.2.3`，每段纯数字，≤ 6 位。 |
++| `kind` | ✔ | `"script"` 或 `"native"`，没有第三种。 |
++| `entry` | script 时必填 | 相对路径，扩展名必须是 `.js`，默认 `main.js`。 |
++| `replace` | 可选 | `true` 才允许覆盖已装的同一个 `id`；否则拒绝，**不会**默默顶掉别人。 |
++| `files` | 可选 | `[{"path": "main.js", "sha256": "…64 位十六进制…"}, …]`。一旦写了，就是严格模式：列出的文件必须逐个对上哈希，**没列的文件一律拒绝**。 |
++| `author` `description` `minAppVersion` | 可选 | 文本，≤ 512 字符。目前只记录、不显示，也不做版本门控。 |
++
++最小可用例子：
++
++```json
++{
++  "spec": 1,
++  "id": "com.you.snowflakes",
++  "name": "Snowflakes",
++  "version": "1.0",
++  "kind": "script",
++  "entry": "main.js"
++}
++```
++
++---
++
++## 三、硬规则（不满足就整包拒绝，什么都不留）
++
++| # | 规则 | 为什么 |
++| --- | --- | --- |
++| R1 | 扩展名只能是 `.cyplug` 或 `.zip`；归档 ≤ **8 MiB** | 插件是文本，不该有体积可言；解压预算也小。 |
++| R2 | 根上必须有 `bundle.json`（或整个包只有一层文件夹、里面是它） | 没有清单就没有 id 和 kind，宁可拒绝。 |
++| R3 | 解压后 ≤ **256** 个文件，目录深度 ≤ **4**，`bundle.json` ≤ 64 KiB | 挡住解压炸弹和小动作。 |
++| R4 | 路径必须相对：不许 `/` 开头、不许 `..`、不许 `:`、不许反斜杠；每个组件只允许 `[A-Za-z0-9._-]`、≤ 96 字符 | 这层校验在解压器之外再做一遍。 |
++| R5 | **不许符号链接** | 不许链接到包外。 |
++| R6 | 单文件上限：`main.js` **512 KiB**，其它文件 **2 MiB**；空文件也算错 | — |
++| R7 | **不许携带编译产物**：`.dylib .so .a .o .framework .deb .ipa .app .xcarchive .dSYM .macho .arm64 .arm64e .bundle .plist` | 这个 App 只加载自己编译进主体的代码；外来二进制需要同款签名和 entitlements，导入器不会假装能装。 |
++| R8 | `kind = "script"`：`entry` 必须存在、必须是 UTF-8、必须能读成非空字符串 | 否则 QuickLoader 拿到空脚本会静默什么都不做。 |
++| R9 | `kind = "native"`：`.m`/`.h` 只允许放在包里（建议 `src/`），**不会被执行、不会被编译**，只登记 + 提示需要重编译 | iOS 上没有编译器；这是边界，不是偷懒。 |
++| R10 | `id` 已存在且没写 `"replace": true` → 拒绝 | 覆盖安装是一个决定，不是副作用。 |
++| R11 | 任何一步失败：解压目录整体删除，注册表不动 | 不留半个包。 |
++| R12 | 安装位置固定 `Documents/PluginBundles/<id>/`，注册表是 `NSUserDefaults` 的 `PluginBundlesRegistry` | 用户在「文件」App 里能看到、能删。 |
++
++---
++
++## 四、装进去之后发生什么
++
++**`kind: "script"`**
++1. 校验通过 → 把 `entry` 交给 QuickLoader，槽位归属写成 `bundle://<id>`；
++2. 参数照旧来自脚本里的 `//@param:slider|Var|标签|默认值` 行，导入器不额外定义；
++3. 回主界面按 **Apply Tweaks**（或 QuickLoader 段里的 Activate / Re-run），就跑了。
++
++**`kind: "native"`**
++1. 文件落在 `Documents/PluginBundles/<id>/src/`；
++2. 弹窗明确说“没有编译、没有运行”；
++3. 要生效，只能把它按 `SNOWFLAKES.md` 的接入方式并进 `Cyanide/tweaks/`，重新编译 App。
++
++---
++
++## 五、在电脑上先验一遍（推荐）
++
++`tools/cyplug/cyplug.py` 是同一套规则的参考实现，装包之前跑一次能省掉手机上的试错：
++
++```bash
++python3 tools/cyplug/cyplug.py validate snow.cyplug      # 只校验，列出每个文件
++python3 tools/cyplug/cyplug.py list snow.cyplug          # 打印清单摘要
++python3 tools/cyplug/cyplug.py pack ./my-plugin out.cyplug   # 由文件夹打包（会算 sha256）
++python3 tools/cyplug/cyplug.py pack-js --js snowflakes.js \
++        --id com.you.snowflakes --name Snowflakes --version 1.0 out.cyplug
++```
++
++仓库里的 `examples/snowflakes-1.0.cyplug` 就是上面第二条命令打出来的
++（`kind: script`，装上即可用）；`examples/snowflakes-native-1.0.cyplug`
++是 `kind: native` 的样子（只有源码，导入后提示重编译）。
++
++`tests/plugin-bundle/test_plugin_bundle.py` 用这些命令把 R1–R12 逐条跑了一遍：
++好的包必须过，坏的包必须被逐条理由拒绝。
++
++---
++
++## 六、为什么不是“把 .m 编译一下”
++
++如果哪天你问「能不能导入 `.m` 直接跑」，答案是这条链上断在三个地方，缺一不可：
++
++1. **没有编译器**：iOS 里没有 clang，App 也不带 SDK；
++2. **没有签名**：即使编出 `.dylib`，SpringBoard 也不会加载一个不是本 App 签名、没有对应 entitlements 的库；
++3. **tweak 的机制是远程调用**：Cyanide 的插件不是注入的代码，而是这个 App 通过 RemoteCall 远程指挥 SpringBoard
++   （见 `SNOWFLAKES.md` 第一节）。所以“插件”天然属于 App 主体，属于编译期。
++
++因此规则就定成这样：**能立刻跑的写成脚本，`.m`/`.h` 打包进来当作“待编译源码”**，
++导入器负责把它们摆好、校验好、说清楚下一步，而不是假装装上了。
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/README.md ./README.md
+--- /tmp/orig/Cyanide-terminus-main/README.md	2026-12-31 22:28:54.000000000 +0800
++++ ./README.md	2027-01-01 17:24:16.339722000 +0800
+@@ -1,3 +1,59 @@
++# Cyanide 二开版 — `jxcaxtc/cyanide--2-way`
++
++这是 [kolbicz/Cyanide-terminus](https://github.com/kolbicz/Cyanide-terminus) 的个人二开（fork），
++在原版基础上只做加法：**内置雪花插件**、**`.cyplug` 插件包导入**，并把应用内的检测更新、
++仓库链接、插件编写说明全部指向本仓库。内核利用与 RemoteCall 那部分一行未改。
++
++上游原版说明保留在下面「上游原文」一节，设备支持列表、偏移表、限制说明都以那一节为准。
++
++## 这份二开改了什么
++
++| 改动 | 位置 | 说明 |
++| --- | --- | --- |
++| 内置雪花 | `Cyanide/tweaks/snowflakes.{h,m}` | 原生 `CAEmitterLayer`，主屏 + 可选锁屏，走 RemoteCall 一次性挂在 SpringBoard 窗口层上，之后由 CoreAnimation 渲染服务跑，不掉帧、不常驻线程。设置 → 插件 → 雪花调密度、大小、锁屏开关 |
++| 插件包导入 | `Cyanide/tweaks/plugin_bundle.{h,m}` | QuickLoader 页新增「Import Plugin Bundle (.cyplug)」，ZIP + `bundle.json`，规则见 [`PLUGIN-BUNDLE-FORMAT.md`](PLUGIN-BUNDLE-FORMAT.md)（R1–R12） |
++| 检测更新指向本仓库 | `Cyanide/UpdateChecker.m` | release feed 改为 `api.github.com/repos/jxcaxtc/cyanide--2-way/releases` |
++| 仓库链接 | 设置页 / 安装页 / 文档页 / 中文包 | 全部替换为 `jxcaxtc/cyanide--2-way` |
++| 应用内插件说明 | `Cyanide/installer/JSTweakDocsViewController.m` | 重写为「Write Your Own Plugins」，新增 `.cyplug` 规则页，导出文件名改为 `Cyanide Plugin Docs.md` |
++
++## 怎么编译
++
++不需要 Mac。仓库自带 GitHub Actions 工作流（`.github/workflows/build-ipa.yml`），
++`macos-latest` 上跑两个静态测试再 `bash scripts/build_portable.sh` 出 IPA：
++
++1. 改完代码 push 到 `main`，或到 **Actions → Build IPA → Run workflow** 手动触发。
++2. 等 runner 跑完，在该次运行的 **Artifacts → `Cyanide-ipa`** 下下载 zip，里面是未签名 `Cyanide-2.0.12.ipa`。
++3. 用自签工具（AltStore / SideStore / Sideloadly / 你自己常用的）签名安装。
++
++`CODE_SIGNING_ALLOWED=NO`，所以出的是未签名包，签名由你的工具完成。想在本地 Mac 上编也行：
++`bash scripts/build_portable.sh`（与上游 `build.sh` 同样的 xcodebuild 参数，去掉了只能在 macOS 上用的 `PlistBuddy` 和 `ditto`）。
++
++## 怎么用雪花
++
++装好后：**插件（Installer）→ Snowflakes → Enable**，然后按 App 的 **Run / Apply**。
++画在 SpringBoard 上，所以 Respring 会把它带走，重新 Run 一次即可。
++不显示时看日志里这几行：`[SETTINGS] Snowflakes result=1`、`[SNOW] window N (home): snow attached`。
++失败时会有 `[SNOW] This build has no snowflake symbol…` / `[SNOW] window too small…` /
++`[SNOW] No Home Screen window answered; snow is on the largest window.` 之类的具体原因。
++
++## 怎么用 `.cyplug` 插件包
++
++「文件」App 里放一个 `.cyplug`（就是 ZIP），QuickLoader → **Import Plugin Bundle** → 选它。
++包必须：根上有 `bundle.json`；`spec` 为数字 `1`；`id` 是反向域名小写；`kind` 只能是 `script`
++或 `native`；`script` 要有 `entry`（默认 `main.js`）；`native` 只存 `.m/.h` 源码、**不在手机上编译**；
++不许符号链接、不许绝对路径、不许带 `.dylib/.deb/.ipa` 等产物；整包 ≤ 8 MiB、≤ 256 个文件。
++电脑上可以先校验/打包：`python3 tools/cyplug/cyplug.py validate <pack.cyplug>` / `pack`。
++示例在 `examples/`。
++
++## 许可与归属
++
++上游是 **AGPL-3.0**，这份二开沿用同一许可，并对上游作者 kolbicz 与所有贡献者保留完整署名。
++JS 引擎由 @MinePlayer16 贡献。要合并回上游的改动请提给上游仓库，不要提给这里。
++
++---
++
++# 上游原文（Upstream README，未改动）
++
+ ## Install
+ 
+ **For iOS 27.0 to 27.2.1 only.** Check [Supported devices](#supported-devices) first.
+@@ -533,3 +589,26 @@
+ 
+ 
+ </details>
++
++---
++
++## This branch: built-in snowflakes + `.cyplug` plugin bundles
++
++Two additions on top of upstream, both inside `Cyanide/tweaks/`:
++
++- **Snowflakes** — `CAEmitterLayer` snowfall on the Home Screen and the Lock Screen.
++  Applied once over RemoteCall, so it costs nothing per frame. Settings → Tweaks → Snowflakes
++  controls density, flake size, lock screen, and an on/off switch.
++- **`.cyplug` plugin bundles** — QuickLoader gains *Import Plugin Bundle (.cyplug)*.
++  A bundle is a ZIP with `bundle.json` at the top. `kind: "script"` bundles are usable the
++  moment they are imported; `kind: "native"` bundles only store `.m`/`.h` sources and say
++  plainly that Cyanide has to be rebuilt — the importer never executes or compiles native code.
++
++Read `SNOWFLAKES.md` (why the tweak has to be native, how to build, how to use it, what was
++verified) and `PLUGIN-BUNDLE-FORMAT.md` (field table, rules R1–R12, refusal list).
++`apply_snowflakes.py` reproduces every change from a clean upstream tree; `snowflakes-code-changes.diff`
++is the full diff. Other files: `tools/cyplug/cyplug.py` (validate / pack), `tests/plugin-bundle/`,
++`examples/*.cyplug`.
++
++Build: `bash scripts/build_portable.sh` (same xcodebuild arguments as upstream `build.sh`,
++minus the macOS-only `PlistBuddy` and `ditto`).
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/scripts/build_portable.sh ./scripts/build_portable.sh
+--- /tmp/orig/Cyanide-terminus-main/scripts/build_portable.sh	1970-01-01 07:30:00.000000000 +0730
++++ ./scripts/build_portable.sh	2027-01-01 16:37:48.763307000 +0800
+@@ -0,0 +1,113 @@
++#!/usr/bin/env bash
++# Build Cyanide with nothing but an `xcodebuild`-compatible compiler, python3
++# and zip. Same product as scripts/build.sh, minus the parts of that script that
++# only exist on macOS: /usr/libexec/PlistBuddy, ditto and ldid.
++#
++# Why this exists: scripts/build.sh shells out to PlistBuddy to read the
++# version and to stamp the build date, so it only runs on a Mac. Any tool that
++# ships an xcodebuild-compatible CLI on Windows/Linux/on-device can build this
++# project if those three calls are replaced -- that is all this script does.
++#
++# Usage:
++#   ./scripts/build_portable.sh
++#   XCODEBUILD=kxapp ./scripts/build_portable.sh      # a compatible compiler
++#   SDK=iphonesimulator ./scripts/build_portable.sh
++#
++# Result: build/Cyanide-<version>.ipa (unsigned; sideload it and let the
++# installer sign it, exactly like build.sh output).
++
++set -euo pipefail
++
++cd "$(dirname "$0")/.."
++
++XCODEBUILD="${XCODEBUILD:-xcodebuild}"
++SCHEME="${SCHEME:-Cyanide}"
++CONFIG="${CONFIG:-Release}"
++SDK="${SDK:-iphoneos}"
++ARCHS="${ARCHS:-arm64e}"
++IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
++DERIVED="$PWD/build/DerivedData"
++
++need() {
++    command -v "$1" >/dev/null 2>&1 || {
++        echo "error: '$1' not found. $2" >&2
++        exit 1
++    }
++}
++need "$XCODEBUILD" "This build needs an xcodebuild-compatible compiler (Xcode, or a cross-platform toolchain that provides one)."
++need python3 "python3 is used instead of macOS-only PlistBuddy to read/stamp Info.plist."
++need zip "zip is used to package the .ipa instead of ditto."
++
++case "$SDK" in
++    iphoneos) SDK_PLATFORM="iphoneos" ;;
++    iphonesimulator) SDK_PLATFORM="iphonesimulator" ;;
++    *) echo "error: unsupported SDK '$SDK'" >&2; exit 1 ;;
++esac
++
++# Changelog: scripts/build.sh regenerates it from git tags. Keep it optional here
++# -- a source drop without .git must still build.
++if [ -x scripts/gen-changelog.sh ] && command -v git >/dev/null 2>&1 && [ -d .git ]; then
++    echo "==> generating Cyanide/Changelog.plist"
++    ./scripts/gen-changelog.sh || echo "==> changelog generation failed; building without it"
++else
++    echo "==> no git history: skipping Changelog.plist (Settings -> What's New stays empty)"
++fi
++
++mkdir -p build
++
++echo "==> $XCODEBUILD ($SCHEME / $CONFIG / $SDK / $ARCHS)"
++"$XCODEBUILD" \
++    -project Cyanide.xcodeproj \
++    -scheme "$SCHEME" \
++    -sdk "$SDK" \
++    -configuration "$CONFIG" \
++    -destination "generic/platform=iOS" \
++    -derivedDataPath "$DERIVED" \
++    CODE_SIGNING_ALLOWED=NO \
++    "ARCHS=$ARCHS" \
++    "IPHONEOS_DEPLOYMENT_TARGET=$IPHONEOS_DEPLOYMENT_TARGET" \
++    build
++
++APP_PATH="$DERIVED/Build/Products/${CONFIG}-${SDK_PLATFORM}/Cyanide.app"
++[ -d "$APP_PATH" ] || { echo "error: $APP_PATH not found after build" >&2; exit 1; }
++
++if [ "$SDK_PLATFORM" = "iphonesimulator" ]; then
++    echo "==> simulator app $APP_PATH"
++    exit 0
++fi
++
++# Version + build-date stamp, without PlistBuddy.
++VERSION="$(python3 - "$APP_PATH/Info.plist" <<'PY'
++import plistlib, sys
++with open(sys.argv[1], "rb") as f:
++    plist = plistlib.load(f)
++print(plist.get("CFBundleShortVersionString", ""))
++PY
++)"
++[ -n "$VERSION" ] || { echo "error: no CFBundleShortVersionString in $APP_PATH/Info.plist" >&2; exit 1; }
++
++python3 - "$APP_PATH/Info.plist" <<'PY'
++import datetime, plistlib, sys
++path = sys.argv[1]
++with open(path, "rb") as f:
++    plist = plistlib.load(f)
++plist["CyanideBuildDate"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
++with open(path, "wb") as f:
++    plistlib.dump(plist, f, fmt=plistlib.FMT_BINARY)
++PY
++
++# Never ship panic dumps or chain logs (see scripts/build.sh for why).
++STAGE="$(mktemp -d)"
++trap 'rm -rf "$STAGE"' EXIT
++mkdir -p "$STAGE/Payload"
++cp -R "$APP_PATH" "$STAGE/Payload/"
++find "$STAGE/Payload" -type f \( -name '*.ips' -o -name 'chain-*.log' \) -delete
++
++IPA_OUT="$PWD/build/Cyanide-${VERSION}.ipa"
++rm -f "$IPA_OUT"
++( cd "$STAGE" && zip -qry "$IPA_OUT" Payload )
++rm -f "$PWD/build/Cyanide.ipa"
++ln -sf "Cyanide-${VERSION}.ipa" "$PWD/build/Cyanide.ipa"
++
++echo "==> wrote $IPA_OUT ($(du -h "$IPA_OUT" | cut -f1))"
++echo "==> install it with TrollStore / AltStore / Sideloadly, then open Cyanide"
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/SNOWFLAKES.md ./SNOWFLAKES.md
+--- /tmp/orig/Cyanide-terminus-main/SNOWFLAKES.md	1970-01-01 07:30:00.000000000 +0730
++++ ./SNOWFLAKES.md	2027-01-01 17:25:09.056195000 +0800
+@@ -0,0 +1,159 @@
++# 内置雪花：这一版改了什么、怎么编、怎么用
++
++这个源码包已经**把雪花插件做进 App 里**了，不需要你在手机上导入任何东西：
++编译、安装、打开 Cyanide，在 Installer 里装「Snowflakes」，Run 一次，主屏就开始下雪。
++
++改动一共 4 个已有文件 + 2 个新文件，另外加了 1 个可选的构建脚本。
++
++---
++
++## 一、改了什么
++
++| 文件 | 改动 |
++| --- | --- |
++| `Cyanide/tweaks/snowflakes.h` | **新增**。入口声明和参数范围（密度 10–100、大小 40–200）。 |
++| `Cyanide/tweaks/snowflakes.m` | **新增**（448 行）。插件本体：找窗口、建 `CAEmitterLayer`、SF Symbol 取雪花、按名字找回、apply/stop/forget/is_running。 |
++| `Cyanide/SettingsViewController.h` | `SettingsSection` 加 `SectionSnowflakes`；4 个 `extern` 键。 |
++| `Cyanide/SettingsViewController.m` | 6 处：import、键常量、apply/stop/is_running 三个函数、清理表一行、实时开关分支、RUN 流水线五小步、设置页行定义 + 段标题 + 说明文字、注册默认值、SpringBoard 一次性补丁键。 |
++| `Cyanide/installer/PackageCatalog.m` | Installer 里多一个 `Snowflakes` 包（`com.darksword.snowflakes`，图标 `snowflake`，开关即装/卸）。 |
++| `Cyanide/Localization-zh-Hans.plist` | 5 条中文（雪花 / 密度 / 雪花大小 / 锁屏也下雪 / 说明段落）。只加在中文包，英文包按原样裸回退。 |
++| `tests/snowflakes/test_snowflakes.py` | **新增**。7 条静态断言（走查 `r_*` 声明、入口签名、浮点/结构体只走 raw 路径、没有常驻循环、停雪先停发射再移除、按名字找 layer）。 |
++| `scripts/build_portable.sh` | **新增，可选**。不依赖 `PlistBuddy` / `ditto` / `ldid` 的构建脚本，见第三节。 |
++| `apply_snowflakes.py` | **新增**。上面所有改动的可复现脚本：逐条带锚点断言，改不到就报错退出。也是给你 review 的清单。 |
++| `snowflakes-code-changes.diff` | 4 个已有文件的统一 diff，145 行新增。 |
++
++**不需要动 `project.pbxproj`。** 这个工程是 `objectVersion = 77` + `PBXFileSystemSynchronizedRootGroup`，
++`Cyanide/` 文件夹里的 `.m` 会自动进编译目标（例外清单里只有 `Info.plist`）。
++所以把 `snowflakes.m` 放进 `Cyanide/tweaks/` 就等于加进 target。
++
++---
++
++## 二、为什么必须是原生插件（而不是 JS）
++
++JS 桥（`QuickLoader.m` / `RepoTweaks.m` 里的 `context[@"r_msg2_main"]`）只把参数转成
++`uint64_t` 塞进 x0–x7。而雪花要定位就得设 `bounds` / `position` / `emitterPosition`，
++这些是 `CGRect` / `CGPoint`，按 ABI 走 d0–d3 浮点寄存器，硬塞整数寄存器只会读到垃圾。
++原生这边有 `r_msg2_main_raw`（走 `NSInvocation`，按 ABI 摆参数），才有戏。
++
++插件里的六个薄封装全部走 raw：
++
++```c
++snow_set_float / snow_set_point / snow_set_size / snow_set_rect / snow_set_object / snow_set_string
++```
++
++`snowflakes.m` 里任何跨屏挪雪花的地方都不存在：动画交给 CoreAnimation 的 render server，
++应用一次以后零 RemoteCall。这点很关键——`remote_objc.h` 自己注释了每个 `r_msg_main`
++上空约 23 次往返，逐帧挪雪花的写法会把链跑死。
++
++状态不存本地：layer 起名 `CyanideSnowV1`，停雪时按名字扫各窗口的 sublayers。
++Cyanide 被杀掉再打开也能关得掉。
++
++---
++
++## 三、怎么编译
++
++### 路线 A：有 Mac（推荐，也是仓库官方路线）
++
++```bash
++./build.sh                 # arm64e / Release / 无签名 → build/Cyanide-<version>.ipa
++```
++
++然后用 AltStore / SideStore / TrollStore / Sideloadly 自签安装。
++
++### 路线 B：没有 Xcode 的 GUI，但有 xcodebuild 兼容的编译器
++
++`scripts/build.sh` 里有三处只有 macOS 才有的东西：`/usr/libexec/PlistBuddy`（读版本、写构建时间）
++以及 `ditto` / `ldid`（只在 VPhone 分支用）。我加了 `scripts/build_portable.sh`，
++把 PlistBuddy 换成 `python3 plistlib`、打包换成 `zip`、VPhone 分支不要，
++剩下的 xcodebuild 参数与官方脚本完全一致：
++
++```bash
++./scripts/build_portable.sh
++XCODEBUILD=<你的编译器> ./scripts/build_portable.sh     # 如果它不叫 xcodebuild
++```
++
++产物同样是 `build/Cyanide-<version>.ipa`（无签名，交给签名工具）。这个脚本我做过语法检查，
++plist 读写逻辑也用假 Info.plist 验过，但**没有在真实编译器上跑过一次完整构建**。
++
++### 路线 C：在手机上用 Nyxian（nyxian.app）编译——这条路走不通
++
++我查了 Nyxian（emexlab/Nyxian，就是那个"iPhone 上的 IDE"）：它是自建的一套工具链，
++带自己的 bootloader、microkernel 和 IDE，工程是在 App 里新建的，编译走它自己的
++clang/ld/codesign 流程。它**不读 `.xcodeproj`**，也没有 `xcodebuild`，所以
++`./build.sh` 和 `./scripts/build_portable.sh` 在它里面都跑不起来。
++
++更要命的是这个 App 不是普通 App：
++- 151 个 `.m` + 30 个 `.c/.mm` + 2 个 Swift 文件，`arm64e`，`objectVersion = 77` 的同步文件夹工程；
++- 一堆私有框架（`SpringBoardHome`、`FrontBoard` 等）和 `task_for_pid` / ANE 内核原语；
++- 需要特定 entitlements 才能拿到内核读写——Nyxian 给不了；
++- Nyxian 官网的功能表里"Native iOS tweak development"还标着 **Coming**。
++
++结论：**Nyxian 目前编不了这个工程**，这不是我加个适配层能补的，缺的是 `xcodebuild` 工程模型、
++私有 SDK 与 entitlements 三样东西。要在设备上编，唯一现实的做法还是回路线 A/B。
++
++（如果你手头的"编译器"不是 Nyxian 而是别的跨平台工具，只要它提供 `xcodebuild` 兼容命令，
++路线 B 直接能用；把它名字告诉我，我把脚本里的参数按它的怪癖调一下。）
++
++---
++
++## 四、装上以后怎么用
++
++1. 安装 IPA，打开 Cyanide，按你平时的流程跑一次链（拿内核读写）。
++2. **Installer** 标签 → `SpringBoard` 分类 → **Snowflakes** → 安装。
++3. 回主界面点 **Run**。日志里会有：
++   ```
++   [SETTINGS] Snowflakes result=1
++   ```
++   同时 `[SNOW]` 会打印在哪个窗口上落了雪。主屏开始飘雪。
++
++**调参数**：Settings → Tweaks → **Snowflakes**
++- `Density`：每秒片数（10–100），默认 60
++- `Flake size`：雪花大小（40–200%），默认 100
++- `Also on the Lock Screen`：锁屏也下雪，默认关
++- `Enable`：总开关
++
++改完会自动重投（实时开关已接），也可以手动再 Run 一次。
++
++**关掉**：把 `Enable` 关掉（或 Installer 里卸载），再 Run 一次。
++respring 也会清掉雪——因为它是内存里的东西，和仓库里其它 tweak 一样，不落盘。
++
++### 顺带加的：导入插件包（.cyplug）
++
++这一版还多了一个导入入口，回答你「只有导入 js、没有导入 .m/.h」的问题：
++
++- LUA 页的 QuickLoader 区多了一个按钮 **Import Plugin Bundle (.cyplug)**；
++- 选一个 zip 结构的 `.cyplug`，解压 → 校验 → **`kind: "script"` 直接进 QuickLoader 变成可用插件**；
++- **`kind: "native"` 只把 `.m/.h` 存进 `Documents/PluginBundles/<id>/` 并登记，明确标注「需重编译」**——它不会执行、也不会现场编译任何原生代码（App 里没有编译器，也不该有）。
++
++规则、字段表、拒绝清单全在 **`PLUGIN-BUNDLE-FORMAT.md`**，配套命令行工具是 `tools/cyplug/cyplug.py`（`validate` / `list` / `pack` / `pack-js`），19 条规则测试在 `tests/plugin-bundle/`。
++
++---
++
++## 五、我验证到哪一步
++
++**跑过的**：
++- `python3 apply_snowflakes.py`：所有锚点命中，改到哪行、加什么都在脚本里看得见；
++- `python3 tests/snowflakes/test_snowflakes.py`：7/7 通过；
++- `python3 tests/localization-zh/test_chinese.py`：通过（2460 条中文、1294 条界面英文全覆盖，我新加的 5 条也在里面）；
++- `python3 scripts/tests/localization/test_language_pack.py`：通过（15 个语言包键集一致）；
++- 仓库自带的 137 个测试里，能在这台 Linux 上跑的 **64 个全过**，其余 73 个报 `xcrun` / `clang` 不存在（环境缺 Xcode，跟改动无关），**0 个真失败**；
++- `bash -n scripts/build_portable.sh` 语法通过，plist 读写逻辑用假 plist 验过。
++
++**没验证的**：
++- **一次真实编译都没做过**（这台机器没有 macOS SDK），所以不能排除编译期报错；
++- 没在 iOS 27 真机上跑过。和仓库里其它 tweak 一样，代码是对着 `SpringBoardHome` / `UIKit`
++  私有结构写的，能不能落上去只有 iPhone 说了算；
++- 依赖 SF Symbol `snowflake`（依次退 `cloud.snow`、`wind.snow`，都没有就干净失败并记日志）；
++- 锁屏窗口按 `SBCoverSheetWindow` 判定，沿用 livewp 的写法。
++
++第一次跑建议：密度 30、只开主屏，看日志里的 `[SNOW]` 行；有报错把那几行发我。
++
++---
++
++## 六、如果编译报错，最可能是这几处
++
++1. `settings_enabled_tweak_should_run` / `settings_mark_tweak_applied` 签名与你的分支不同——它们在这份源码里是现成的，照着 `runCircleIcons` 抄即可；
++2. `settings_run_actions()` 里我插的那段 `sessionLost` 检查前后的顺序——如果前面的步骤结构不同，把雪那段挪到 Cylinder 之后、`enabledTweaks` 汇总之前就行，它不依赖任何布局状态；
++3. `r_msg2_main_struct_ret` 读 `scale` 的地方：`CGFloat` 不是结构体，但走这条按字节读的通道是安全的（8 字节），如果编译器抱怨，换成 `r_msg2_main_raw` + 8 字节缓冲即可。
++
++> 版本说明（二开仓库 `jxcaxtc/cyanide--2-way`）：`apply_snowflakes.py` 只复现最初那版注入（雪花 + `.cyplug`）。之后的加固定位（用 `SBIconListView` 反查主屏窗口、`-keyWindow` 兜底、最大窗口兜底、逐窗口 `[SNOW]` 日志、开启但图层不在时强制补跑）、检测更新与文档改写是直接改树的，不在脚本里；以本仓库源码和 `snowflakes-code-changes.diff` 为准。
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/source.json ./source.json
+--- /tmp/orig/Cyanide-terminus-main/source.json	2026-12-31 22:28:54.000000000 +0800
++++ ./source.json	2027-01-01 17:24:08.072677000 +0800
+@@ -2,9 +2,9 @@
+   "name": "Cyanide",
+   "subtitle": "iOS 27 tweaks and system tools",
+   "description": "Cyanide Terminus provides tweaks and system tools for supported devices and builds on iOS and iPadOS 27.0 through 27.2.1. For older systems, use the separate Cyanide 1.x release.",
+-  "iconURL": "https://raw.githubusercontent.com/kolbicz/Cyanide-terminus/main/Cyanide/Assets.xcassets/AppIcon.appiconset/icon-ios-1024x1024.png",
+-  "headerURL": "https://raw.githubusercontent.com/kolbicz/Cyanide-terminus/main/Cyanide/Assets.xcassets/AppIcon.appiconset/icon-ios-1024x1024.png",
+-  "website": "https://github.com/kolbicz/Cyanide-terminus",
++  "iconURL": "https://raw.githubusercontent.com/jxcaxtc/cyanide--2-way/main/Cyanide/Assets.xcassets/AppIcon.appiconset/icon-ios-1024x1024.png",
++  "headerURL": "https://raw.githubusercontent.com/jxcaxtc/cyanide--2-way/main/Cyanide/Assets.xcassets/AppIcon.appiconset/icon-ios-1024x1024.png",
++  "website": "https://github.com/jxcaxtc/cyanide--2-way",
+   "tintColor": "#02D7E0",
+   "featuredApps": [
+     "com.zeroxjf.ios-cyanide1"
+@@ -16,7 +16,7 @@
+       "developerName": "kolbicz",
+       "subtitle": "iOS 27 tweaks and system tools",
+       "localizedDescription": "Cyanide Terminus provides tweaks and system tools for supported devices and builds on iOS and iPadOS 27.0 through 27.2.1. For older systems, use the separate Cyanide 1.x release.",
+-      "iconURL": "https://raw.githubusercontent.com/kolbicz/Cyanide-terminus/main/Cyanide/Assets.xcassets/AppIcon.appiconset/icon-ios-1024x1024.png",
++      "iconURL": "https://raw.githubusercontent.com/jxcaxtc/cyanide--2-way/main/Cyanide/Assets.xcassets/AppIcon.appiconset/icon-ios-1024x1024.png",
+       "tintColor": "#02D7E0",
+       "versions": [
+         {
+Binary files /tmp/orig/Cyanide-terminus-main/tests/localization-zh/__pycache__/test_chinese.cpython-312.pyc and ./tests/localization-zh/__pycache__/test_chinese.cpython-312.pyc differ
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/tests/plugin-bundle/test_plugin_bundle.py ./tests/plugin-bundle/test_plugin_bundle.py
+--- /tmp/orig/Cyanide-terminus-main/tests/plugin-bundle/test_plugin_bundle.py	1970-01-01 07:30:00.000000000 +0730
++++ ./tests/plugin-bundle/test_plugin_bundle.py	2027-01-01 16:49:17.195658000 +0800
+@@ -0,0 +1,142 @@
++#!/usr/bin/env python3
++"""Plugin bundle rules: the reference implementation must accept a good bundle
++and refuse each bad one for the documented reason.
++
++Nothing here touches Cyanide itself; it pins PLUGIN-BUNDLE-FORMAT.md, which
++plugin_bundle.m implements. A rule that drifts in one place fails here first.
++"""
++import json
++import tempfile
++import unittest
++import zipfile
++from pathlib import Path
++import sys
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/cyplug"))
++import cyplug  # noqa: E402
++
++GOOD_JS = b'//@param:slider|Density|Density|60\nlog("hello");\n'
++
++
++def manifest(**overrides):
++    base = {"spec": 1, "id": "com.you.snow", "name": "Snow", "version": "1.0", "kind": "script"}
++    base.update(overrides)
++    return base
++
++
++def build(entries, out):
++    with zipfile.ZipFile(out, "w") as zf:
++        for name, data in entries.items():
++            zf.writestr(name, data)
++    return out
++
++
++class BundleRules(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.dir = Path(self.tmp.name)
++
++    def tearDown(self):
++        self.tmp.cleanup()
++
++    def assertRefused(self, entries, needle):
++        archive = build(entries, self.dir / "bad.cyplug")
++        with self.assertRaises(cyplug.Refused) as caught:
++            cyplug.validate_archive(archive)
++        self.assertIn(needle, str(caught.exception))
++
++    def test_a_script_bundle_passes(self):
++        archive = build({"bundle.json": json.dumps(manifest()).encode(), "main.js": GOOD_JS},
++                        self.dir / "good.cyplug")
++        info = cyplug.validate_archive(archive)
++        self.assertEqual(info["kind"], "script")
++        self.assertEqual(info["entry"], "main.js")
++
++    def test_a_declared_hash_must_match(self):
++        declared = [{"path": "main.js", "sha256": "0" * 64}]
++        self.assertRefused({"bundle.json": json.dumps(manifest(files=declared)).encode(),
++                            "main.js": GOOD_JS}, "does not match its declared sha256")
++
++    def test_strict_mode_refuses_extras(self):
++        declared = [{"path": "main.js", "sha256": cyplug._sha256(GOOD_JS)}]
++        self.assertRefused({"bundle.json": json.dumps(manifest(files=declared)).encode(),
++                            "main.js": GOOD_JS,
++                            "extra.txt": b"hi"}, "no extras are allowed")
++
++    def test_a_bad_id_is_refused(self):
++        self.assertRefused({"bundle.json": json.dumps(manifest(id="Not Reverse DNS")).encode(),
++                            "main.js": GOOD_JS}, "reverse-DNS")
++
++    def test_a_single_label_id_is_refused(self):
++        self.assertRefused({"bundle.json": json.dumps(manifest(id="snow")).encode(),
++                            "main.js": GOOD_JS}, "reverse-DNS")
++
++    def test_a_bad_version_is_refused(self):
++        self.assertRefused({"bundle.json": json.dumps(manifest(version="1")).encode(),
++                            "main.js": GOOD_JS}, '"version"')
++
++    def test_an_unknown_kind_is_refused(self):
++        self.assertRefused({"bundle.json": json.dumps(manifest(kind="dylib")).encode(),
++                            "main.js": GOOD_JS}, '"kind"')
++
++    def test_a_missing_entry_is_refused(self):
++        self.assertRefused({"bundle.json": json.dumps(manifest(entry="other.js")).encode(),
++                            "main.js": GOOD_JS}, "does not contain")
++
++    def test_a_non_js_entry_is_refused(self):
++        self.assertRefused({"bundle.json": json.dumps(manifest(entry="main.txt")).encode(),
++                            "main.txt": GOOD_JS}, "relative .js path")
++
++    def test_compiled_code_is_refused(self):
++        self.assertRefused({"bundle.json": json.dumps(manifest(kind="native")).encode(),
++                            "src/snow.dylib": b"\xcf\xfa\xed\xfe"}, "compiled code")
++
++    def test_a_missing_manifest_is_refused(self):
++        self.assertRefused({"main.js": GOOD_JS}, "no bundle.json")
++
++    def test_traversal_is_refused(self):
++        self.assertRefused({"bundle.json": json.dumps(manifest()).encode(),
++                            "../escape.js": GOOD_JS}, "'..' component")
++
++    def test_an_absolute_path_is_refused(self):
++        self.assertRefused({"bundle.json": json.dumps(manifest()).encode(),
++                            "/tmp/escape.js": GOOD_JS}, "not a plain relative path")
++
++    def test_too_many_files_are_refused(self):
++        entries = {"bundle.json": json.dumps(manifest()).encode(), "main.js": GOOD_JS}
++        for index in range(cyplug.MAX_ENTRIES):
++            entries[f"assets/a{index}.txt"] = b"x"
++        self.assertRefused(entries, "at most 256 files")
++
++    def test_a_big_script_is_refused(self):
++        self.assertRefused({"bundle.json": json.dumps(manifest()).encode(),
++                            "main.js": b"x" * (cyplug.MAX_SCRIPT_BYTES + 1)}, "the limit is")
++
++    def test_an_empty_file_is_refused(self):
++        self.assertRefused({"bundle.json": json.dumps(manifest()).encode(),
++                            "main.js": GOOD_JS, "assets/empty.txt": b""}, "is empty")
++
++    def test_a_non_utf8_script_is_refused(self):
++        self.assertRefused({"bundle.json": json.dumps(manifest()).encode(),
++                            "main.js": b"\xff\xfe\x00bad"}, "not UTF-8")
++
++    def test_pack_js_round_trips(self):
++        script = self.dir / "snowflakes.js"
++        script.write_bytes(GOOD_JS)
++        out = self.dir / "snow.cyplug"
++        cyplug.main(["pack-js", "--js", str(script), "--id", "com.you.snow",
++                     "--name", "Snow", "--version", "1.0", str(out)])
++        info = cyplug.validate_archive(out)
++        self.assertEqual(info["id"], "com.you.snow")
++        self.assertEqual(info["entries"]["main.js"], GOOD_JS)
++
++    def test_a_folder_around_the_manifest_is_looked_into(self):
++        archive = build({"snow/bundle.json": json.dumps(manifest()).encode(),
++                         "snow/main.js": GOOD_JS}, self.dir / "nested.cyplug")
++        info = cyplug.validate_archive(archive)
++        self.assertEqual(info["prefix"], "snow/")
++        self.assertEqual(info["entry"], "snow/main.js")
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/tests/snowflakes/test_snowflakes.py ./tests/snowflakes/test_snowflakes.py
+--- /tmp/orig/Cyanide-terminus-main/tests/snowflakes/test_snowflakes.py	1970-01-01 07:30:00.000000000 +0730
++++ ./tests/snowflakes/test_snowflakes.py	2027-01-01 16:37:14.203732000 +0800
+@@ -0,0 +1,88 @@
++#!/usr/bin/env python3
++"""Snowflakes: the plugin only uses helpers the repo actually declares, and it
++keeps the contract every other tweak in Cyanide/tweaks keeps.
++
++Run from the repository root:
++    python3 tests/snowflakes/test_snowflakes.py
++"""
++import re
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[2]
++HEADER = ROOT / "Cyanide/tweaks/snowflakes.h"
++SOURCE = ROOT / "Cyanide/tweaks/snowflakes.m"
++
++# Where the RemoteCall-side helpers are declared. Every r_/cyl_/log_ call in the
++# tweak has to appear in one of these, or it will not link.
++DECLARATIONS = [
++    "Cyanide/tweaks/remote_objc.h",
++    "Cyanide/tweaks/cylinder_home.h",
++    "Cyanide/tweaks/sb_walk.h",
++    "Cyanide/LogTextView.h",
++    "Cyanide/TaskRop/RemoteCall.h",
++]
++
++
++def declared_names():
++    names = set()
++    for rel in DECLARATIONS:
++        text = (ROOT / rel).read_text()
++        for match in re.finditer(r"\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\(", text):
++            names.add(match.group(1))
++    return names
++
++
++class SnowflakesTests(unittest.TestCase):
++    def setUp(self):
++        self.source = SOURCE.read_text()
++        self.header = HEADER.read_text()
++
++    def test_every_remote_helper_is_declared_by_the_repo(self):
++        used = set(re.findall(r"\b((?:r|cyl|sb|log|kernel)_[a-zA-Z0-9_]+)\s*\(", self.source))
++        missing = sorted(used - declared_names())
++        self.assertEqual(missing, [], f"undeclared helpers: {missing}")
++
++    def test_the_entry_points_match_the_header(self):
++        for name in ("snowflakes_apply_in_session", "snowflakes_stop_in_session",
++                     "snowflakes_is_running_in_session"):
++            self.assertIn(name + "(", self.header)
++            self.assertIn("bool " + name + "(", self.source)
++        # Teardown drops state without talking to SpringBoard: void, not bool.
++        self.assertIn("void snowflakes_forget_remote_state(void)", self.header)
++        self.assertIn("void snowflakes_forget_remote_state(void)", self.source)
++
++    def test_struct_and_float_arguments_only_travel_the_raw_path(self):
++        # A CGRect or a CGFloat passed through r_msg2_main would land in x0-x7 and
++        # read as garbage: those two setters must go through a raw helper.
++        for setter in ("setFrame:", "setEmitterPosition:", "setEmitterSize:", "setBirthRate:",
++                       "setScale:", "setLifetime:", "setVelocity:", "setYAcceleration:"):
++            self.assertNotIn('r_msg2_main(layer, "%s"' % setter, self.source)
++            self.assertNotIn('r_msg2_main(cell, "%s"' % setter, self.source)
++
++    def test_nothing_is_left_running(self):
++        # Snow is animated by the render server, so there is no timer and no live
++        # loop: the source must not carry either.
++        for token in ("setInterval", "dispatch_source_create", "while (1)"):
++            self.assertNotIn(token, self.source)
++
++    def test_stopping_finds_the_layer_by_name(self):
++        # Cyanide may have been restarted between apply and stop, so the layer is
++        # looked up by name in the live windows instead of a cached handle.
++        self.assertIn('SNOW_LAYER_NAME', self.source)
++        stop = self.source[self.source.index("bool snowflakes_stop_in_session"):]
++        self.assertIn("snow_layer_named", stop)
++
++    def test_apply_stops_emitting_before_removing(self):
++        stop = self.source[self.source.index("bool snowflakes_stop_in_session"):]
++        self.assertLess(stop.index('"setEmitterCells:"'), stop.index('"removeFromSuperlayer"'))
++
++    def test_header_guard_and_limits(self):
++        self.assertIn("#ifndef snowflakes_h", self.header)
++        self.assertIn("#define snowflakes_h", self.header)
++        self.assertIn("SNOWFLAKES_DENSITY_MIN", self.header)
++        self.assertIn("SNOWFLAKES_SIZE_MAX", self.header)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff -ruN -x .git -x '*.diff' /tmp/orig/Cyanide-terminus-main/tools/cyplug/cyplug.py ./tools/cyplug/cyplug.py
+--- /tmp/orig/Cyanide-terminus-main/tools/cyplug/cyplug.py	1970-01-01 07:30:00.000000000 +0730
++++ ./tools/cyplug/cyplug.py	2027-01-01 16:49:09.047820000 +0800
+@@ -0,0 +1,302 @@
++#!/usr/bin/env python3
++"""cyplug: the reference implementation of PLUGIN-BUNDLE-FORMAT.md.
++
++The rules live in that document; Cyanide/tweaks/plugin_bundle.m and this script
++are two implementations of them, so a bundle that validates here should import
++there. Same budgets, same rejections.
++
++    cyplug.py validate <file.cyplug>       # check every rule, print each file
++    cyplug.py list <file.cyplug>           # manifest summary
++    cyplug.py pack <folder> <out.cyplug>   # pack a folder, adding sha256 hashes
++    cyplug.py pack --js main.js --id com.you.thing --name Thing --version 1.0 <out.cyplug>
++"""
++import argparse
++import hashlib
++import json
++import re
++import sys
++import zipfile
++from pathlib import Path
++
++MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
++MAX_ENTRIES = 256
++MAX_DEPTH = 4
++MAX_MANIFEST_BYTES = 64 * 1024
++MAX_SCRIPT_BYTES = 512 * 1024
++MAX_OTHER_BYTES = 2 * 1024 * 1024
++MAX_ID_LEN = 96
++MAX_NAME_LEN = 48
++MANIFEST = "bundle.json"
++
++FORBIDDEN_EXT = {
++    "dylib", "so", "a", "o", "framework", "deb", "ipa", "app",
++    "xcarchive", "dsym", "macho", "arm64", "arm64e", "bundle", "plist",
++}
++PATH_COMPONENT = re.compile(r"^[A-Za-z0-9._-]{1,96}$")
++ID_LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$")
++VERSION = re.compile(r"^\d{1,6}(\.\d{1,6}){1,2}$")
++SHA256 = re.compile(r"^[0-9a-f]{64}$")
++
++
++class Refused(Exception):
++    """One rule said no. The message is what the phone would show."""
++
++
++def _check_path(name):
++    if len(name) > 160:
++        raise Refused(f"{name[:40]}…: path longer than 160 characters")
++    if name.startswith("/") or "\\" in name or ":" in name:
++        raise Refused(f"{name}: not a plain relative path")
++    parts = name.split("/")
++    if len(parts) > MAX_DEPTH:
++        raise Refused(f"{name}: nested deeper than {MAX_DEPTH} folders")
++    for part in parts:
++        if part in ("", ".", ".."):
++            raise Refused(f"{name}: empty, '.' or '..' component")
++        if not PATH_COMPONENT.match(part):
++            raise Refused(f"{name}: {part!r} may only use letters, digits, dot, dash and underscore")
++
++
++def _sha256(data):
++    return hashlib.sha256(data).hexdigest()
++
++
++def _load_manifest(entries):
++    """bundle.json at the root, or inside the single folder a zip of a folder has."""
++    if MANIFEST in entries:
++        return "", entries[MANIFEST]
++    tops = {name.split("/")[0] for name in entries}
++    if len(tops) == 1:
++        only = tops.pop()
++        nested = f"{only}/{MANIFEST}"
++        if nested in entries:
++            return f"{only}/", entries[nested]
++    raise Refused(f"no {MANIFEST} at the top of the archive")
++
++
++def _validate_manifest(manifest, prefix, entries):
++    if not isinstance(manifest, dict):
++        raise Refused(f"{MANIFEST} is not a JSON object")
++    if manifest.get("spec") != 1:
++        raise Refused(f'{MANIFEST} needs "spec": 1')
++    bundle_id = manifest.get("id")
++    if not isinstance(bundle_id, str) or not (3 <= len(bundle_id) <= MAX_ID_LEN):
++        raise Refused('"id" must be a string of 3–96 characters')
++    labels = bundle_id.split(".")
++    if len(labels) < 2 or not all(ID_LABEL.match(label) for label in labels):
++        raise Refused('"id" must be lower-case reverse-DNS, e.g. "com.you.thing"')
++    name = manifest.get("name")
++    if not isinstance(name, str) or not (1 <= len(name.strip()) <= MAX_NAME_LEN):
++        raise Refused(f'"name" must be 1–{MAX_NAME_LEN} characters')
++    version = manifest.get("version")
++    if not isinstance(version, str) or not VERSION.match(version):
++        raise Refused('"version" must look like 1.0 or 1.2.3')
++    kind = manifest.get("kind")
++    if kind not in ("script", "native"):
++        raise Refused('"kind" must be "script" or "native"')
++
++    entry = None
++    if kind == "script":
++        entry = manifest.get("entry", "main.js")
++        if not isinstance(entry, str) or not entry.lower().endswith(".js"):
++            raise Refused('"entry" must be a relative .js path')
++        _check_path(entry)
++        if (prefix + entry) not in entries:
++            raise Refused(f'"entry" points at {entry}, which the archive does not contain')
++
++    declared = manifest.get("files")
++    if declared is not None:
++        if not isinstance(declared, list):
++            raise Refused('"files" must be an array of { "path", "sha256" }')
++        listed = set()
++        for item in declared:
++            if not isinstance(item, dict):
++                raise Refused('"files" holds something that is not an object')
++            path = item.get("path")
++            digest = item.get("sha256")
++            if not isinstance(path, str) or not isinstance(digest, str) or not SHA256.match(digest):
++                raise Refused('each "files" entry needs a relative "path" and a 64-character "sha256"')
++            _check_path(path)
++            key = prefix + path
++            if key not in entries:
++                raise Refused(f'"files" lists {path}, which the archive does not contain')
++            if _sha256(entries[key]) != digest:
++                raise Refused(f"{path} does not match its declared sha256")
++            listed.add(key)
++        listed.add(prefix + MANIFEST)
++        extras = [name for name in entries if name not in listed]
++        if extras:
++            raise Refused(f"{extras[0]} is not listed in \"files\"; no extras are allowed then")
++    return bundle_id, name, version, kind, entry
++
++
++def validate_archive(path):
++    archive = Path(path)
++    if archive.suffix.lower() not in (".cyplug", ".zip"):
++        raise Refused("only .cyplug (or .zip) bundles can be imported")
++    size = archive.stat().st_size
++    if size == 0:
++        raise Refused("the selected file is empty")
++    if size > MAX_ARCHIVE_BYTES:
++        raise Refused(f"the bundle is {size} bytes; the limit is {MAX_ARCHIVE_BYTES}")
++
++    entries = {}
++    with zipfile.ZipFile(archive) as zf:
++        infos = [info for info in zf.infolist() if not info.is_dir()]
++        if len(infos) > MAX_ENTRIES:
++            raise Refused(f"a bundle may hold at most {MAX_ENTRIES} files")
++        for info in infos:
++            name = info.filename
++            _check_path(name)
++            mode = info.external_attr >> 16
++            if mode and (mode & 0o170000) == 0o120000:
++                raise Refused(f"{name} is a symbolic link; bundles may not link out of themselves")
++            ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
++            if ext in FORBIDDEN_EXT:
++                raise Refused(f"{name} is compiled code; ship .m/.h sources and rebuild Cyanide")
++            data = zf.read(info)
++            if not data:
++                raise Refused(f"{name} is empty")
++            cap = MAX_SCRIPT_BYTES if name.rsplit("/", 1)[-1] == "main.js" else MAX_OTHER_BYTES
++            if len(data) > cap:
++                raise Refused(f"{name} is {len(data)} bytes; the limit is {cap}")
++            entries[name] = data
++
++    manifest_blob = None
++    prefix, manifest_blob = _load_manifest(entries)
++    if len(manifest_blob) > MAX_MANIFEST_BYTES:
++        raise Refused(f"{MANIFEST} is larger than 64 KiB")
++    try:
++        manifest = json.loads(manifest_blob.decode("utf-8"))
++    except Exception as exc:
++        raise Refused(f"{MANIFEST} is not UTF-8 JSON ({exc})") from exc
++
++    bundle_id, name, version, kind, entry = _validate_manifest(manifest, prefix, entries)
++    if kind == "script":
++        script = entries[prefix + entry]
++        try:
++            text = script.decode("utf-8")
++        except UnicodeDecodeError as exc:
++            raise Refused(f"{entry} is not UTF-8 text") from exc
++        if not text.strip():
++            raise Refused(f"{entry} is empty")
++    return {
++        "id": bundle_id,
++        "name": name,
++        "version": version,
++        "kind": kind,
++        "entry": (prefix + entry) if entry else None,
++        "files": sorted(entries),
++        "manifest": manifest,
++        "prefix": prefix,
++        "entries": entries,
++    }
++
++
++def cmd_validate(args):
++    try:
++        info = validate_archive(args.file)
++    except Refused as exc:
++        print(f"REFUSED: {exc}")
++        return 1
++    print(f"OK: {info['name']} {info['version']} ({info['id']}, kind={info['kind']})")
++    for name in info["files"]:
++        print(f"  {len(info['entries'][name]):>8}  {name}")
++    if info["kind"] == "native":
++        print("NOTE: native sources are stored, not compiled. Rebuild Cyanide to use them.")
++    return 0
++
++
++def cmd_list(args):
++    try:
++        info = validate_archive(args.file)
++    except Refused as exc:
++        print(f"REFUSED: {exc}")
++        return 1
++    print(json.dumps({k: info[k] for k in ("id", "name", "version", "kind", "entry")}, indent=2))
++    return 0
++
++
++def _pack(files, out):
++    """files: list of (arcname, bytes). Writes bundle.json last for readability."""
++    out = Path(out)
++    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
++        for arcname, data in sorted(files, key=lambda item: item[0] == MANIFEST):
++            zf.writestr(arcname, data)
++    print(f"wrote {out} ({out.stat().st_size} bytes)")
++    return 0
++
++
++def cmd_pack_folder(args):
++    root = Path(args.folder)
++    if not (root / MANIFEST).exists():
++        print(f"error: {root}/{MANIFEST} is missing", file=sys.stderr)
++        return 2
++    manifest = json.loads((root / MANIFEST).read_text("utf-8"))
++    files, hashes = [], []
++    for item in sorted(root.rglob("*")):
++        if not item.is_file():
++            continue
++        rel = item.relative_to(root).as_posix()
++        data = item.read_bytes()
++        files.append((rel, data))
++        if rel != MANIFEST:
++            hashes.append({"path": rel, "sha256": _sha256(data)})
++    if hashes and "files" not in manifest:
++        # Hashes are optional, but a packed bundle is more useful with them: the
++        # phone can then refuse a bundle that was tampered with in transit.
++        manifest["files"] = hashes
++        files = [(name, json.dumps(manifest, indent=2).encode() if name == MANIFEST else data)
++                 for name, data in files]
++    return _pack(files, args.out)
++
++
++def cmd_pack_js(args):
++    script = Path(args.js)
++    if not script.exists():
++        print(f"error: {script} not found", file=sys.stderr)
++        return 2
++    data = script.read_bytes()
++    manifest = {
++        "spec": 1,
++        "id": args.id,
++        "name": args.name,
++        "version": args.version,
++        "kind": "script",
++        "entry": "main.js",
++        "files": [{"path": "main.js", "sha256": _sha256(data)}],
++    }
++    return _pack([(MANIFEST, json.dumps(manifest, indent=2).encode()), ("main.js", data)], args.out)
++
++
++def main(argv):
++    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    sub = parser.add_subparsers(dest="command", required=True)
++
++    v = sub.add_parser("validate", help="check a bundle against the rules")
++    v.add_argument("file")
++    v.set_defaults(func=cmd_validate)
++
++    l = sub.add_parser("list", help="print the manifest summary")
++    l.add_argument("file")
++    l.set_defaults(func=cmd_list)
++
++    f = sub.add_parser("pack", help="pack a folder that already has bundle.json")
++    f.add_argument("folder")
++    f.add_argument("out")
++    f.set_defaults(func=cmd_pack_folder)
++
++    j = sub.add_parser("pack-js", help="pack one .js as a script bundle")
++    j.add_argument("--js", required=True)
++    j.add_argument("--id", required=True)
++    j.add_argument("--name", required=True)
++    j.add_argument("--version", default="1.0")
++    j.add_argument("out")
++    j.set_defaults(func=cmd_pack_js)
++
++    args = parser.parse_args(argv)
++    return args.func(args)
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+Binary files /tmp/orig/Cyanide-terminus-main/tools/cyplug/__pycache__/cyplug.cpython-312.pyc and ./tools/cyplug/__pycache__/cyplug.cpython-312.pyc differ
