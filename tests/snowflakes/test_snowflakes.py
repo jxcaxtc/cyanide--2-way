@@ -104,6 +104,17 @@ class SnowflakesTests(unittest.TestCase):
         self.assertIn('r_msg2_main(field, "addSublayer:", flake', place)
         self.assertIn('r_msg2_main(windowLayer, "addSublayer:", field', place)
 
+    def test_the_lock_screen_is_found_without_being_visible(self):
+        # Run happens while the phone is unlocked, so the Lock Screen window is
+        # hidden: it has to be matched by class name before the visibility pass,
+        # otherwise it could never be a target.
+        lock = self.source[self.source.index("uint64_t lock = 0;"):]
+        lock = lock[:lock.index("uint64_t top = 0, iconsWindow = 0")]
+        self.assertIn("snow_window_is_lock(windows[i])", lock)
+        self.assertNotIn('snow_bool_ret(windows[i], "isHidden")', lock)
+        self.assertIn("CoverSheet", self.source)
+        self.assertIn("object_getClass", self.source)
+
     def test_header_guard_and_limits(self):
         self.assertIn("#ifndef snowflakes_h", self.header)
         self.assertIn("#define snowflakes_h", self.header)

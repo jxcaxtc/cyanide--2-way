@@ -74,6 +74,7 @@ static uint64_t g_snow_image_owner;                // ... the UIImage we retaine
 static SnowRect snow_window_bounds(uint64_t layer);   // -bounds as a CGRect
 static double snow_screen_scale(void);
 static uint64_t snow_layer_named(uint64_t windowLayer);   // -sublayers walk by -name
+static bool snow_class_name(uint64_t obj, char *out, size_t outLen);   // runtime class name
 
 // ============================================================================
 // MARK: - Small helpers
@@ -199,9 +200,33 @@ static bool snow_window_is_home(uint64_t window)
     return false;
 }
 
+// The runtime class name of an object, read in SpringBoard: object_getClass ->
+// class_getName -> strdup, and the copy is read back and freed here.
+static bool snow_class_name(uint64_t obj, char *out, size_t outLen)
+{
+    if (!r_is_objc_ptr(obj) || !out || outLen == 0) return false;
+    out[0] = '\0';
+    uint64_t cls = r_dlsym_call(R_TIMEOUT, "object_getClass", obj, 0, 0, 0, 0, 0, 0, 0);
+    if (!r_is_objc_ptr(cls)) return false;
+    uint64_t name = r_dlsym_call(R_TIMEOUT, "class_getName", cls, 0, 0, 0, 0, 0, 0, 0);
+    if (!name) return false;
+    uint64_t copy = r_dlsym_call(R_TIMEOUT, "strdup", name, 0, 0, 0, 0, 0, 0, 0);
+    if (!copy) return false;
+    const bool ok = remote_read_string(copy, out, outLen);
+    r_free(copy);
+    return ok && out[0] != '\0';
+}
+
+// The Lock Screen is the cover sheet: its window (SBCoverSheetWindow on some
+// builds, a CoverSheet-framework subclass on others) is hidden while the phone is
+// unlocked, so it is matched by class name rather than by being on screen.
 static bool snow_window_is_lock(uint64_t window)
 {
-    return snow_is_kind_of(window, r_class("SBCoverSheetWindow"));
+    if (!r_is_objc_ptr(window)) return false;
+    if (snow_is_kind_of(window, r_class("SBCoverSheetWindow"))) return true;
+    char name[96] = {0};
+    if (!snow_class_name(window, name, sizeof(name))) return false;
+    return strstr(name, "CoverSheet") || strstr(name, "LockScreen");
 }
 
 // ============================================================================
@@ -467,8 +492,10 @@ static void snow_window_log(uint64_t window, int index, bool icons)
     uint64_t description = r_msg2_main(window, "description", 0, 0, 0, 0);
     if (r_is_objc_ptr(description)) r_read_nsstring(description, name, sizeof(name));
     for (char *p = name; *p; p++) if (*p == '\n' || *p == '\r' || *p == '%') *p = ' ';
-    log_user("[SNOW] window %d %s level=%.0f hidden=%d alpha=%.2f %.0fx%.0f icons=%d\n",
-             index, name[0] ? name : "(unnamed)",
+    char cls[96] = {0};
+    snow_class_name(window, cls, sizeof(cls));
+    log_user("[SNOW] window %d %s %s level=%.0f hidden=%d alpha=%.2f %.0fx%.0f icons=%d\n",
+             index, cls[0] ? cls : "(unknown class)", name[0] ? name : "(unnamed)",
              snow_double_ret(window, "windowLevel"),
              snow_bool_ret(window, "isHidden") ? 1 : 0,
              snow_double_ret(window, "alpha"), bounds.w, bounds.h, icons ? 1 : 0);
@@ -537,7 +564,33 @@ bool snowflakes_apply_in_session(long density, long sizePercent, const char *col
     // 3. the Lock Screen window, when that half is turned on.
     // A window that is hidden, transparent or smaller than half the screen is
     // skipped: attaching there is the "attached and invisible" failure.
-    uint64_t top = 0, iconsWindow = 0, lock = 0, fallback = 0;
+    // The Lock Screen window is looked for first and on its own: while the phone
+    // is unlocked (which is when Run is pressed) it is hidden and off screen, so
+    // the visibility pass below would never pick it.
+    uint64_t lock = 0;
+    if (onLockScreen) {
+        for (int i = 0; i < count; i++) {
+            if (snow_window_is_lock(windows[i])) { lock = windows[i]; break; }
+        }
+        if (!lock) {
+            // Some builds keep the cover sheet in a child scene, not in -windows:
+            // fall back to the Lock Screen view itself and draw on its layer.
+            static const char *const lockViews[] = { "SBLockScreenView", "CSCoverSheetView",
+                                                     "SBUILockScreenView" };
+            for (size_t v = 0; v < sizeof(lockViews) / sizeof(lockViews[0]) && !lock; v++) {
+                uint64_t cls = r_class(lockViews[v]);
+                if (!r_is_objc_ptr(cls)) continue;
+                uint64_t views[4] = {0};
+                if (sb_collect_views_in_windows_main(cls, views, 4) > 0) lock = views[0];
+            }
+            if (lock) log_user("[SNOW] Using the Lock Screen view for the snow.\n");
+        }
+        if (!lock) log_user("[SNOW] No Lock Screen window is reachable; the Lock Screen will not snow.\n");
+        else log_user("[SNOW] Lock Screen window found (hidden=%d).\n",
+                      snow_bool_ret(lock, "isHidden") ? 1 : 0);
+    }
+
+    uint64_t top = 0, iconsWindow = 0, fallback = 0;
     double topLevel = -1e9, iconLevel = -1e9, fallbackLevel = -1e9;
     for (int i = 0; i < count; i++) {
         bool icons = false;
@@ -556,22 +609,26 @@ bool snowflakes_apply_in_session(long density, long sizePercent, const char *col
             iconLevel = level;
             iconsWindow = windows[i];
         }
-        if (onLockScreen && snow_window_is_lock(windows[i])) lock = windows[i];
     }
     if (!top) {
         top = fallback ? fallback : snow_largest_window(windows, count);
         log_user("[SNOW] No visible window to draw on; using the largest one.\n");
     }
 
+    // Layers, not windows: the Lock Screen target may be a view's layer.
     uint64_t targets[3] = { top, iconsWindow, lock };
     int covered = 0, flakes = 0;
     for (int t = 0; t < 3; t++) {
         uint64_t window = targets[t];
         if (!r_is_objc_ptr(window)) continue;
-        bool dup = false;
-        for (int k = 0; k < t; k++) if (targets[k] == window) dup = true;
-        if (dup) continue;
         uint64_t windowLayer = r_msg2_main(window, "layer", 0, 0, 0, 0);
+        if (!r_is_objc_ptr(windowLayer)) continue;
+        bool dup = false;
+        for (int k = 0; k < t; k++) {
+            uint64_t other = targets[k] ? r_msg2_main(targets[k], "layer", 0, 0, 0, 0) : 0;
+            if (r_is_objc_ptr(other) && other == windowLayer) dup = true;
+        }
+        if (dup) continue;
         const int placed = snow_place_flakes(windowLayer, density, cgImage, colorHex, sizePercent);
         if (placed == 0) {
             log_user("[SNOW] target %d refused the snow.\n", t);
