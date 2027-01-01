@@ -81,8 +81,11 @@ class SnowflakesTests(unittest.TestCase):
         # the colour as its background and the glyph as its mask instead.
         self.assertNotIn("imageWithTintColor", self.source.split("snow_flake_image")[1])
         self.assertIn('snow_set_object(flake, "setBackgroundColor:", color)', self.source)
+        self.assertIn('snow_set_object(flake, "setBackgroundColor:", color)', self.source)
         self.assertIn('snow_set_object(mask, "setContents:", glyph)', self.source)
-        self.assertIn('snow_set_object(flake, "setMask:", mask)', self.source)
+        self.assertIn('snow_set_object(face, "setMask:", mask)', self.source)
+        # A missing glyph must not cost the snow: round coloured dots are drawn.
+        self.assertIn('if (glyph) {', self.source)
 
     def test_the_flakes_hang_off_the_named_container(self):
         # One named container per window is what Stop and "is it running" find, so

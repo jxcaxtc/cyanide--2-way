@@ -21,10 +21,11 @@
 //  Colour comes from the layer, not from the image. The flake bitmap is SF
 //  Symbol "snowflake", whose CGImage is an alpha mask with black pixels; tinting
 //  it (-imageWithTintColor:renderingMode:) did not take effect and every flake
-//  drew black, whatever colour was configured. Instead each flake layer gets
-//  -backgroundColor of the chosen colour and the glyph as its -mask, so the mask
-//  supplies the shape and the background supplies the colour: the configured
-//  colour cannot fail to show.
+//  drew black, whatever colour was configured. So each flake is a layer whose
+//  -backgroundColor is the configured colour, and the glyph is only an optional
+//  face drawn on top of it through a mask. The glyph is best-effort: without it
+//  the flake is a plain coloured dot, which still falls and still has the
+//  configured colour, instead of nothing at all.
 //
 //  Drawing our own flake is not the way out: every CG function that takes a
 //  struct (CGContextFillEllipseInRect, and so on) is unreachable from here --
@@ -62,15 +63,13 @@
 #define SNOW_MAX_WINDOWS 8
 // Flake size in points at 100%: 22pt reads as a snowflake on this screen.
 #define SNOW_FLAKE_POINTS 22.0
-// Rotation must not leave a window-sized hole: CALayerWidthSizable | CALayerHeightSizable.
-#define SNOW_AUTORESIZE 18
 
 typedef struct { double x, y, w, h; } SnowRect;    // CGRect
 typedef struct { double x, y; } SnowPoint;         // CGPoint
 typedef struct { double w, h; } SnowSize;          // CGSize
 
-static uint64_t g_snow_image;                      // CGImageRef, retained by us
-static double g_snow_image_width;                  // its raster width in pixels
+static uint64_t g_snow_image;                      // CGImageRef, kept alive by ...
+static uint64_t g_snow_image_owner;                // ... the UIImage we retained
 
 static SnowRect snow_window_bounds(uint64_t layer);   // -bounds as a CGRect
 static double snow_screen_scale(void);
@@ -201,9 +200,6 @@ static bool snow_window_is_lock(uint64_t window)
 // MARK: - The flake
 // ============================================================================
 
-// UIKit's own snowflake, in white. Returns the CGImage (0 when this build has no
-// such symbol, and then there is no snow rather than a wrong-looking one) and
-// hands back the raster width the on-screen size has to be worked out from.
 // "#RRGGBB" as a UIColor. Unparsable or missing: plain white, which is what the
 // tweak used before the colour became a setting.
 static uint64_t snow_color_from_hex(const char *hex)
@@ -221,16 +217,14 @@ static uint64_t snow_color_from_hex(const char *hex)
                            &r, sizeof(r), &g, sizeof(g), &b, sizeof(b), &a, sizeof(a));
 }
 
-// The symbol's CGImage, kept for the life of this app process. It is used purely
-// as an alpha mask, so its own colour does not matter and there is nothing to
-// re-render when the colour setting changes.
-static uint64_t snow_flake_image(double *widthPx)
+// The symbol's CGImage, used only as the shape drawn on top of a coloured layer.
+// It is kept alive by retaining the UIImage that owns it: -CGImage is borrowed and
+// a CGImageRetain through dlsym did not survive the hop, so the owner is what we
+// hold. Returns 0 when this build has no usable symbol, which is not fatal: the
+// flakes are coloured layers in their own right and fall back to plain dots.
+static uint64_t snow_flake_image(void)
 {
-    if (widthPx) *widthPx = 0;
-    if (g_snow_image) {
-        if (widthPx) *widthPx = g_snow_image_width;
-        return g_snow_image;
-    }
+    if (g_snow_image) return g_snow_image;
 
     static const char *const candidates[] = { "snowflake", "cloud.snow", "wind.snow" };
     uint64_t image = 0;
@@ -241,82 +235,68 @@ static uint64_t snow_flake_image(double *widthPx)
         r_release(name);
     }
     if (!r_is_objc_ptr(image)) {
-        printf("[SNOW] no snowflake symbol on this build\n");
+        log_user("[SNOW] This build has no snowflake symbol; falling back to round flakes.\n");
         return 0;
     }
+
+    // -systemImageNamed: hands back an autoreleased image. Retain it so the
+    // CGImage below stays valid after this call returns; ARC never sees the call.
+    r_msg2_main(image, "retain", 0, 0, 0, 0);
+    g_snow_image_owner = image;
 
     uint64_t cgImage = r_msg2_main(image, "CGImage", 0, 0, 0, 0);
-    if (!cgImage) return 0;
-    // -CGImage hands out a borrowed reference and the image itself is
-    // autoreleased, so keep our own: the layers outlive this call by minutes.
-    if (!r_dlsym_call(R_TIMEOUT, "CGImageRetain", cgImage, 0, 0, 0, 0, 0, 0, 0)) {
-        printf("[SNOW] CGImageRetain failed\n");
+    if (!cgImage) {
+        log_user("[SNOW] The snowflake symbol has no CGImage; falling back to round flakes.\n");
         return 0;
     }
-
-    SnowSize size = {0};
-    r_msg2_main_struct_ret(image, "size", &size, sizeof(size),
-                           NULL, 0, NULL, 0, NULL, 0, NULL, 0);
-    if (!(size.w >= 4 && size.w <= 4096)) size.w = 0;
-
     g_snow_image = cgImage;
-    g_snow_image_width = size.w;
-    if (widthPx) *widthPx = size.w;
+    log_user("[SNOW] Snowflake glyph ready.\n");
     return cgImage;
 }
 
-// A flake layer plus its fall. This is the path that has to be visible on every
-// build: a CALayer with an image draws without any help, and the animation only
-// adds the movement on top. The emitter above is kept as the cheap path, but it
-// is not relied on -- an emitter that draws nothing looks exactly like one that
-// is not there.
-static uint64_t snow_number(double value)
-{
-    return r_msg2_main_raw(r_class("NSNumber"), "numberWithDouble:", &value, sizeof(value),
-                           NULL, 0, NULL, 0, NULL, 0);
-}
-
-// One named container per window, holding the flakes. Naming the container is
-// what makes "is it still running" and Stop work the same way they did with the
-// emitter: the container is looked up by name, its children go with it.
+// Every flake is a coloured CALayer of its own: -backgroundColor is the configured
+// colour, so the colour can never fail to show the way a tinted image did. On top
+// of it sits the glyph (as a masked coloured layer) when the build has one, so the
+// flake still reads as a snowflake; without the glyph it is a soft round dot.
 static int snow_place_flakes(uint64_t windowLayer, long density, uint64_t glyph,
                              const char *colorHex, long sizePercent)
 {
-    if (!r_is_objc_ptr(windowLayer) || !r_is_objc_ptr(glyph)) return 0;
+    if (!r_is_objc_ptr(windowLayer)) return 0;
 
     const SnowRect bounds = snow_window_bounds(windowLayer);
     if (!(bounds.w >= 80 && bounds.h >= 80)) return 0;
 
     const uint64_t color = snow_color_from_hex(colorHex);
-    if (!r_is_objc_ptr(color)) return 0;
+    if (!r_is_objc_ptr(color)) {
+        log_user("[SNOW] The colour %s could not be built.\n", colorHex ? colorHex : "(none)");
+        return 0;
+    }
 
     double points = SNOW_FLAKE_POINTS * (sizePercent / 100.0);
     if (points < 4) points = 4;
     if (points > 120) points = 120;
 
-    // An existing field is reused when the settings only changed the look, so a
-    // re-apply does not stack two snowfalls on one screen.
+    // An existing field is dropped first: re-applying after a settings change has
+    // to replace the snow, not stack a second snowfall on top of the first.
     uint64_t field = snow_layer_named(windowLayer);
     if (r_is_objc_ptr(field)) {
-        uint64_t children = r_msg2_main(field, "sublayers", 0, 0, 0, 0);
-        const uint64_t have = r_is_objc_ptr(children) ? r_msg2_main(children, "count", 0, 0, 0, 0) : 0;
-        if (have > 0) {
+        uint64_t kids = r_msg2_main(field, "sublayers", 0, 0, 0, 0);
+        if (r_is_objc_ptr(kids) && r_msg2_main(kids, "count", 0, 0, 0, 0) > 0)
             r_msg2_main(field, "removeFromSuperlayer", 0, 0, 0, 0);
-            field = 0;
-        }
     }
-    if (!r_is_objc_ptr(field)) {
-        field = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
-        if (!r_is_objc_ptr(field)) return 0;
-        snow_set_string(field, "setName:", SNOW_LAYER_NAME);
-        snow_set_rect(field, "setFrame:", bounds.x, bounds.y, bounds.w, bounds.h);
-        // Above everything the window owns, and explicitly showing.
-        snow_set_double(field, "setZPosition:", 1000.0);
-        snow_set_float(field, "setOpacity:", 1.0f);
-        r_msg2_main(field, "setHidden:", 0, 0, 0, 0);
-        r_msg2_main(field, "setMasksToBounds:", 0, 0, 0, 0);
-        r_msg2_main(windowLayer, "addSublayer:", field, 0, 0, 0);
-        if (!r_last_main_ok()) return 0;
+
+    field = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
+    if (!r_is_objc_ptr(field)) return 0;
+    snow_set_string(field, "setName:", SNOW_LAYER_NAME);
+    snow_set_rect(field, "setFrame:", bounds.x, bounds.y, bounds.w, bounds.h);
+    snow_set_double(field, "setZPosition:", 1000.0);
+    snow_set_float(field, "setOpacity:", 1.0f);
+    r_msg2_main(field, "setHidden:", 0, 0, 0, 0);
+    r_msg2_main(field, "setMasksToBounds:", 0, 0, 0, 0);
+    r_msg2_main(windowLayer, "addSublayer:", field, 0, 0, 0);
+    if (!r_last_main_ok()) {
+        log_user("[SNOW] The window refused the snow container.\n");
+        return 0;
     }
 
     long want = density / 2;
@@ -328,31 +308,37 @@ static int snow_place_flakes(uint64_t windowLayer, long density, uint64_t glyph,
     const double screenScale = snow_screen_scale();
     int placed = 0;
     for (long i = 0; i < want; i++) {
-        // Even spread with an irrational step: the flakes never line up in
-        // columns, and they do not all start at the same moment.
-        const double fx = fmod((double)i * 0.6180339887, 1.0);
-        const double x = bounds.w * (0.04 + 0.92 * fx);
+        // An even spread from an irrational step: the flakes never line up in
+        // columns, and they do not all start falling at the same moment.
+        const double spread = fmod((double)i * 0.6180339887, 1.0);
+        const double x = bounds.w * (0.04 + 0.92 * spread);
         const double duration = 9.0 + fmod((double)i * 0.37, 1.0) * 8.0;
         const double startY = -points * 2.0;
+        const float flakeOpacity = (float)(0.6 + fmod((double)i * 0.29, 1.0) * 0.4);
 
-        // The glyph is an alpha mask, so the flake's own background colour is
-        // what the snowflake is made of. Tinting the image itself does not
-        // work here: the symbol's CGImage carries black pixels, and a tinted
-        // copy of it still drew black.
         uint64_t flake = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
         if (!r_is_objc_ptr(flake)) break;
         snow_set_rect(flake, "setBounds:", 0, 0, points, points);
         snow_set_point(flake, "setPosition:", x, startY);
         snow_set_object(flake, "setBackgroundColor:", color);
-        snow_set_float(flake, "setOpacity:", (float)(0.55 + fmod((double)i * 0.29, 1.0) * 0.45));
+        snow_set_float(flake, "setOpacity:", flakeOpacity);
+        // The dot is round whatever the glyph does; the glyph goes on top of it.
+        snow_set_double(flake, "setCornerRadius:", points * 0.5);
 
-        uint64_t mask = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
-        if (r_is_objc_ptr(mask)) {
-            snow_set_rect(mask, "setBounds:", 0, 0, points, points);
-            snow_set_point(mask, "setPosition:", points / 2.0, points / 2.0);
-            snow_set_double(mask, "setContentsScale:", screenScale);
-            snow_set_object(mask, "setContents:", glyph);
-            snow_set_object(flake, "setMask:", mask);
+        if (glyph) {
+            uint64_t face = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
+            uint64_t mask = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
+            if (r_is_objc_ptr(face) && r_is_objc_ptr(mask)) {
+                snow_set_rect(face, "setBounds:", 0, 0, points, points);
+                snow_set_point(face, "setPosition:", points / 2.0, points / 2.0);
+                snow_set_object(face, "setBackgroundColor:", color);
+                snow_set_rect(mask, "setBounds:", 0, 0, points, points);
+                snow_set_point(mask, "setPosition:", points / 2.0, points / 2.0);
+                snow_set_double(mask, "setContentsScale:", screenScale);
+                snow_set_object(mask, "setContents:", glyph);
+                snow_set_object(face, "setMask:", mask);
+                r_msg2_main(flake, "addSublayer:", face, 0, 0, 0);
+            }
         }
         r_msg2_main(field, "addSublayer:", flake, 0, 0, 0);
 
@@ -362,8 +348,8 @@ static int snow_place_flakes(uint64_t windowLayer, long density, uint64_t glyph,
             snow_set_object(anim, "setFromValue:", snow_number(startY));
             snow_set_object(anim, "setToValue:", snow_number(bounds.h + points * 2.0));
             snow_set_double(anim, "setDuration:", duration);
-            // Start already mid-fall, so the screen has snow on it immediately
-            // instead of one bare moment before the first flakes arrive.
+            // Start mid-fall, so the screen has snow on it immediately instead of
+            // one bare moment before the first flakes arrive.
             snow_set_double(anim, "setTimeOffset:", fmod((double)i * 0.41, 1.0) * duration);
             snow_set_float(anim, "setRepeatCount:", 1.0e9f);
             r_msg2_main(anim, "setRemovedOnCompletion:", 0, 0, 0, 0);
@@ -376,6 +362,9 @@ static int snow_place_flakes(uint64_t windowLayer, long density, uint64_t glyph,
     return placed;
 }
 
+// The named container is how Stop and "is it still running" find the snow after
+// Cyanide was closed and reopened: the name is on the container, and the flakes
+// are its children, so removing it takes them with it.
 static uint64_t snow_layer_named(uint64_t windowLayer)
 {
     if (!r_is_objc_ptr(windowLayer)) return 0;
@@ -417,23 +406,13 @@ static int snow_icon_windows(uint64_t *out, int cap)
 }
 
 // CGFloat and BOOL returns come back in x0, so the bits are read back as they
-// are. A float property returns in s0, which is why -birthRate and friends go
-// through the NSInvocation path instead.
+// are.
 static double snow_double_ret(uint64_t obj, const char *sel)
 {
     const uint64_t bits = r_msg2_main(obj, sel, 0, 0, 0, 0);
     double value = 0;
     memcpy(&value, &bits, sizeof(value));
     return value;
-}
-
-static double snow_float_ret(uint64_t obj, const char *sel)
-{
-    const uint64_t bits = r_msg2_main_raw(obj, sel, NULL, 0, NULL, 0, NULL, 0, NULL, 0);
-    const uint32_t raw = (uint32_t)(bits & 0xffffffffu);
-    float value = 0;
-    memcpy(&value, &raw, sizeof(value));
-    return (double)value;
 }
 
 static bool snow_bool_ret(uint64_t obj, const char *sel)
@@ -497,11 +476,9 @@ bool snowflakes_apply_in_session(long density, long sizePercent, const char *col
     if (sizePercent < SNOWFLAKES_SIZE_MIN || sizePercent > SNOWFLAKES_SIZE_MAX)
         sizePercent = SNOWFLAKES_SIZE_DEFAULT;
 
-    uint64_t cgImage = snow_flake_image(NULL);
-    if (!cgImage) {
-        log_user("[SNOW] This build has no snowflake symbol, so there is no snow.\n");
-        return false;
-    }
+    // 0 when this build has no usable symbol: the flakes then fall back to round
+    // coloured dots, which is still snow, so this is not an error.
+    uint64_t cgImage = snow_flake_image();
 
     uint64_t windows[SNOW_MAX_WINDOWS];
     const int count = snow_windows(windows, SNOW_MAX_WINDOWS);
@@ -606,6 +583,10 @@ bool snowflakes_stop_in_session(void)
 
 void snowflakes_forget_remote_state(void)
 {
+    // The glyph is kept alive by the retained UIImage; releasing it here keeps the
+    // owner variable meaningful and stops the bitmap outliving the process state.
+    if (r_is_objc_ptr(g_snow_image_owner)) r_release(g_snow_image_owner);
+    g_snow_image_owner = 0;
     g_snow_image = 0;
 }
 
