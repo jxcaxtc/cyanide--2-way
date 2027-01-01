@@ -68,8 +68,6 @@
 #import "tweaks/cylinder.h"
 #import "tweaks/circleicons.h"
 #import "tweaks/snowflakes.h"
-#import "tweaks/plugin_native.h"
-#import "tweaks/plugin_bundle.h"
 #import "CarrierAliasViewController.h"
 #import "CylinderEffectsViewController.h"
 #import "AppPickerViewController.h"
@@ -711,10 +709,6 @@ NSString * const kSettingsGravityLiteFrictionPct = @"GravityLiteFrictionPct";
 NSString * const kSettingsGravityLiteResistancePct = @"GravityLiteResistancePct";
 NSString * const kSettingsGravityLiteAngularResistancePct = @"GravityLiteAngularResistancePct";
 
-// Native plugin bundles (kind "native" in a .cyplug, compiled into the app by
-// scripts/plugin_native_gen.py). One aggregate switch here, one state key per
-// plugin inside plugin_native.m, so adding a plugin never touches this file.
-NSString * const kSettingsNativePluginsEnabled = @"NativePluginsEnabled";
 
 NSString * const kSettingsStageStripEnabled = @"StageStripEnabled";
 
@@ -1208,32 +1202,6 @@ static BOOL settings_snowflakes_running(void)
     return snowflakes_is_running_in_session() ? YES : NO;
 }
 
-// A native plugin reports for itself when it can; the host falls back to the
-// "what did we put there" bookkeeping recorded at apply time.
-static BOOL settings_nativeplugins_running(void)
-{
-    const int total = plugin_native_count();
-    for (int i = 0; i < total; i++) {
-        const CyanideNativePluginRecord *record = plugin_native_at(i);
-        if (record && record->identifier && plugin_native_plugin_running(record->identifier)) return YES;
-    }
-    return NO;
-}
-
-static bool settings_stop_nativeplugins_registered(BOOL springboardWillDie)
-{
-    (void)springboardWillDie;
-    bool ok = true;
-    const int total = plugin_native_count();
-    for (int i = 0; i < total; i++) {
-        const CyanideNativePluginRecord *record = plugin_native_at(i);
-        if (!record || !record->identifier) continue;
-        if (!plugin_native_plugin_running(record->identifier)) continue;
-        if (!plugin_native_revert_one(record->identifier)) ok = false;
-    }
-    return ok;
-}
-
 // Bundle IDs from the setting: separated by commas, spaces or new lines.
 static NSArray<NSString *> *settings_autoclose_bundles(NSUserDefaults *d)
 {
@@ -1400,11 +1368,6 @@ static void settings_each_springboard_cleanup_entry(void (^block)(const Settings
         // and trigger termination cleanup via settings_any_registered_live_loop_running().
         { kSettingsQuickLoaderEnabled, "QuickLoader", settings_request_quickloader_stop, settings_stop_quickloader_registered, NULL, settings_quickloader_running, NO, NO },
         { kSettingsRepoTweaksEnabled, "RepoTweaks", settings_request_repotweaks_stop, settings_stop_repotweaks_registered, NULL, settings_repotweaks_running, NO, NO },
-        // BOTH NO: a native plugin does its work in SpringBoard once, then the
-        // layer/behaviour/whatever lives there on its own, like Snowflakes. The
-        // one thing to keep current is which of them ran, and that is local.
-        { kSettingsNativePluginsEnabled, "Native Plugins", NULL, settings_stop_nativeplugins_registered,
-          plugin_native_forget_remote_state, settings_nativeplugins_running, NO, NO },
         { nil, "Kill All Apps", NULL, NULL, killallapps_forget_remote_state, NULL, NO, NO },
     };
     size_t count = sizeof(entries) / sizeof(entries[0]);
@@ -1745,10 +1708,7 @@ static BOOL settings_key_is_springboard_oneshot(NSString *key)
 
 static BOOL settings_key_persists_applied_state(NSString *key)
 {
-    // Native plugins leave SpringBoard state behind and keep their own "which of
-    // them ran" bookkeeping, so their applied state has to persist like QuickLoader's.
     return [key isEqualToString:kSettingsQuickLoaderEnabled] ||
-           [key isEqualToString:kSettingsNativePluginsEnabled] ||
            [key isEqualToString:kSettingsRepoTweaksEnabled] ||
            [key isEqualToString:kSettingsPowercuffEnabled] ||
            settings_key_is_springboard_oneshot(key);
@@ -10960,7 +10920,6 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             BOOL runStageStrip = settings_stagestrip_install_allowed() && settings_enabled_tweak_should_run(d, kSettingsStageStripEnabled, springBoardPendingOnly);
             BOOL runFastLockXLite = settings_fastlockx_lite_install_allowed() && settings_enabled_tweak_should_run(d, kSettingsFastLockXLiteEnabled, springBoardPendingOnly);
             BOOL runGravityLite = settings_enabled_tweak_should_run(d, kSettingsGravityLiteEnabled, springBoardPendingOnly);
-            BOOL runNativePlugins = settings_enabled_tweak_should_run(d, kSettingsNativePluginsEnabled, springBoardPendingOnly);
             // Repo sources switched off: skip repo tweaks, and QuickLoader too
             // while its script is one installed from a source.
             BOOL repoSourcesOn = repotweaks_sources_enabled();
@@ -10982,7 +10941,7 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
                 forceSpringBoardRefresh = NO;
                 if (runCarPlaySiri) resetPowercuff = NO;
             }
-            BOOL needsSpringBoardWork = runSBTools || runSBC || runDarkTweaks || runStatBar || runNSBar || runNiceBarLite || runAxonLite || runGravityLite || runLayoutExtras || restoreLayoutExtras || runAppSwitcherGrid || runFloatingDock || runLockedPreviews || relockPreviews || runAutoClose || runCylinder || runCircleIcons || runSnowflakes || runCarrierAlias || runThemer || runSnowBoardLite || runLiveWP || runStageStrip || runFastLockXLite || runQuickLoader || runRepoTweaks || runNativePlugins || cleanupDisabledSpringBoardTweaks || undoDarkTweaks;
+            BOOL needsSpringBoardWork = runSBTools || runSBC || runDarkTweaks || runStatBar || runNSBar || runNiceBarLite || runAxonLite || runGravityLite || runLayoutExtras || restoreLayoutExtras || runAppSwitcherGrid || runFloatingDock || runLockedPreviews || relockPreviews || runAutoClose || runCylinder || runCircleIcons || runSnowflakes || runCarrierAlias || runThemer || runSnowBoardLite || runLiveWP || runStageStrip || runFastLockXLite || runQuickLoader || runRepoTweaks || cleanupDisabledSpringBoardTweaks || undoDarkTweaks;
             BOOL needsSpringBoard = needsSpringBoardWork || forceSpringBoardRefresh;
             if (oneConnection && needsSpringBoard && runPowercuff && !settings_tweak_needs_apply(kSettingsPowercuffEnabled)) {
                 runPowercuff = NO;   // a full run; it's still in effect
@@ -11033,7 +10992,6 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             if (runFastLockXLite) total++;
             if (runQuickLoader) total++;
             if (runRepoTweaks) total++;
-            if (runNativePlugins) total++;
             if (cleanupDisabledSpringBoardTweaks) total++;
             if (undoDarkTweaks) total++;
             NSUInteger step = 0;
@@ -11068,7 +11026,6 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             if (runStageStrip) [enabledTweaks addObject:@"stagestrip"];
             if (runQuickLoader) [enabledTweaks addObject:@"quickloader"];
             if (runRepoTweaks) [enabledTweaks addObject:@"repotweaks"];
-            if (runNativePlugins) [enabledTweaks addObject:@"nativeplugins"];
             if (cleanupDisabledSpringBoardTweaks) [enabledTweaks addObject:@"cleanup"];
             if (undoDarkTweaks) [enabledTweaks addObject:@"dark-off"];
             if (forceSpringBoardRefresh) [enabledTweaks addObject:@"springboard-refresh"];
@@ -11853,14 +11810,6 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
                         settings_mark_tweak_applied(kSettingsRepoTweaksEnabled, ok);
                         if (!ok) [runWarnings addObject:@"RepoTweaks"];
                     }
-
-                    if (runNativePlugins) {
-                        settings_progress(&step, total, "Applying native plugins...");
-                        bool ok = plugin_native_apply_enabled_in_session();
-                        settings_mark_tweak_applied(kSettingsNativePluginsEnabled, ok);
-                        if (!ok) [runWarnings addObject:@"Native plugins"];
-                    }
-
 
                     if ((sessionLost = settings_run_session_lost_locked())) {
                         runCompletionMessage = sessionLost;
@@ -16249,32 +16198,11 @@ BOOL settings_root_remove_xattr(NSString *path, const char *name, NSString **err
     }
 
     [rows addObject:@{ @"kind": @"button", @"action": @"quickloader-run-js", @"title": @"Select .js File" }];
-    [rows addObject:@{ @"kind": @"button", @"action": @"quickloader-import-bundle", @"title": @"Import Plugin Bundle (.cyplug)" }];
     [rows addObject:@{ @"kind": @"button", @"action": @"quickloader-open-sources", @"title": @"Browse Sources" }];
 
     if (filename) {
         [rows addObject:@{ @"kind": @"button", @"action": @"quickloader-clear",
                            @"title": @"Clear Loaded Tweak", @"destructive": @YES }];
-    }
-
-    // Native plugin bundles: only the ones compiled into this build show up, and
-    // there are none until plugins/native/ has one in it. Applying them is an
-    // ordinary Apply Tweaks run, because their work happens in SpringBoard.
-    const int nativePluginCount = plugin_native_count();
-    for (int i = 0; i < nativePluginCount; i++) {
-        const CyanideNativePluginRecord *record = plugin_native_at(i);
-        if (!record || !record->identifier) continue;
-        NSString *nativeName = record->name ? [NSString stringWithUTF8String:record->name]
-                                            : [NSString stringWithUTF8String:record->identifier];
-        if (nativeName.length == 0) nativeName = @"Native plugin";
-        const BOOL nativeOn = plugin_native_plugin_enabled(record->identifier);
-        [rows addObject:@{
-            @"kind": @"button",
-            @"action": @"native-plugin-toggle",
-            @"title": nativeOn ? [NSString stringWithFormat:@"Turn Off %@", nativeName]
-                               : [NSString stringWithFormat:@"Apply %@", nativeName],
-            @"pluginID": [NSString stringWithUTF8String:record->identifier],
-        }];
     }
 
     return rows;
@@ -19398,70 +19326,6 @@ static NSString *settings_bundle_row_unavailable(NSDictionary *row)
 }
 
 
-- (void)presentPluginBundleImporter
-{
-    UIAlertController *hint = [UIAlertController
-        alertControllerWithTitle:@"Import Plugin Bundle"
-                         message:@"Pick a .cyplug file: a ZIP with bundle.json at the top.\n"
-                                 @"A script bundle goes straight into QuickLoader and runs on the next Apply Tweaks. "
-                                 @"A native bundle only stores its .m/.h sources — Cyanide builds its tweaks into the app, "
-                                 @"so those have to be compiled before they can run."
-                  preferredStyle:UIAlertControllerStyleAlert];
-    [hint addAction:[UIAlertAction actionWithTitle:@"Continue" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        (void)a;
-        NSArray<UTType *> *types = @[
-            UTTypeZIP,
-            [UTType typeWithFilenameExtension:@"cyplug"] ?: UTTypeData,
-        ];
-        UIDocumentPickerViewController *picker =
-            [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
-        settings_set_picker_mode(picker, @"pluginbundle");
-        picker.delegate = self;
-        picker.allowsMultipleSelection = NO;
-        [self presentViewController:picker animated:YES completion:nil];
-    }]];
-    [hint addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:hint animated:YES completion:nil];
-}
-
-// Extraction and validation run off the main thread; the sandbox copy keeps the
-// security-scoped access the picker callback opened, so the URL stays readable.
-- (void)handlePluginBundleImport:(NSURL *)url
-{
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSError *error = nil;
-        NSDictionary *info = nil;
-        BOOL ok = plugin_bundle_import(url, &info, &error);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
-            [strongSelf.tableView reloadData];
-            NSString *message = nil;
-            if (!ok) {
-                message = error.localizedDescription ?: @"The bundle could not be imported.";
-            } else if ([info[@"needsBuild"] boolValue]) {
-                message = [NSString stringWithFormat:
-                           @"%@ %@ is stored in Documents/PluginBundles/%@.\n"
-                           @"Nothing is running yet: a native plugin is compiled into the app, and there is no compiler "
-                           @"on a phone. Copy that folder into the repo as plugins/native/%@ (bundle.json + src/ keep "
-                           @"their names), rebuild, and it shows up on this page as \"Apply %@\".",
-                           info[@"name"], info[@"version"], info[@"id"], info[@"id"], info[@"name"]];
-            } else {
-                message = [NSString stringWithFormat:
-                           @"%@ %@ is loaded into QuickLoader. Run Apply Tweaks to use it.",
-                           info[@"name"], info[@"version"]];
-            }
-            UIAlertController *ac = [UIAlertController
-                alertControllerWithTitle:(ok ? @"Bundle Imported" : @"Bundle Refused")
-                                 message:message
-                          preferredStyle:UIAlertControllerStyleAlert];
-            [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-            [strongSelf presentViewController:ac animated:YES completion:nil];
-        });
-    });
-}
-
 - (void)presentPasscodeBackupExporter
 {
     NSUInteger backups = settings_passcode_theme_backup_count();
@@ -20451,11 +20315,6 @@ didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
         return;
     }
 
-
-    if ([mode isEqualToString:@"pluginbundle"]) {
-        [self handlePluginBundleImport:url];
-        return;
-    }
 
     // =========================================================================
     // QuickLoader (JS text filter)
@@ -23979,9 +23838,6 @@ void cyanide_present_contact(UIViewController *host)
             dp.delegate = self;
             [self presentViewController:dp animated:YES completion:nil];
             return;
-        } else if ([action isEqualToString:@"quickloader-import-bundle"]) {
-            [self presentPluginBundleImporter];
-            return;
         } else if ([action isEqualToString:@"quickloader-open-sources"]) {
             [self selectBottomTabNamed:@"Sources"];
             return;
@@ -24002,20 +23858,6 @@ void cyanide_present_contact(UIViewController *host)
             self.qlValues = nil;
             [self.tableView reloadData];
             [[NSNotificationCenter defaultCenter] postNotificationName:PackageQueueDidChangeNotification object:nil];
-            return;
-        } else if ([action isEqualToString:@"native-plugin-toggle"]) {
-            NSString *identifier = row[@"pluginID"];
-            if (identifier.length == 0) return;
-            const BOOL wantOn = !plugin_native_plugin_enabled(identifier.UTF8String);
-            plugin_native_set_enabled(identifier.UTF8String, wantOn);
-            // The plugin's work happens in SpringBoard, so this is not an instant
-            // action: mark the aggregate step pending and start a normal run.
-            NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-            [d setBool:YES forKey:kSettingsNativePluginsEnabled];
-            [d synchronize];
-            settings_mark_tweak_needs_apply(kSettingsNativePluginsEnabled);
-            [self.tableView reloadData];
-            settings_run_pending_actions();
             return;
         } else if ([action isEqualToString:@"quickloader-run-now"]) {
             [self applyQuickLoaderScript];

@@ -53,12 +53,6 @@ else
     echo "==> no git history: skipping Changelog.plist (Settings -> What's New stays empty)"
 fi
 
-# Native plugin bundles are sources until a build compiles them in: this
-# rewrites Cyanide/tweaks/PluginNativeGenerated.m from plugins/native/ so
-# xcodebuild picks them up like any other file in the folder.
-echo "==> integrating native plugin bundles (plugins/native)"
-python3 scripts/plugin_native_gen.py
-
 mkdir -p build
 
 echo "==> $XCODEBUILD ($SCHEME / $CONFIG / $SDK / $ARCHS)"

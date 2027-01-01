@@ -35,9 +35,6 @@ jobs:
 
       - name: Static tests that need no toolchain
         run: |
-          python3 scripts/plugin_native_gen.py --check
-          python3 tests/plugin-bundle/test_plugin_bundle.py
-          python3 tests/plugin-native/test_plugin_native.py
           python3 tests/snowflakes/test_snowflakes.py
 
       - name: Build

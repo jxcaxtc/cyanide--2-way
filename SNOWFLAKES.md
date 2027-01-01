@@ -117,15 +117,12 @@ clang/ld/codesign 流程。它**不读 `.xcodeproj`**，也没有 `xcodebuild`�
 **关掉**：把 `Enable` 关掉（或 Installer 里卸载），再 Run 一次。
 respring 也会清掉雪——因为它是内存里的东西，和仓库里其它 tweak 一样，不落盘。
 
-### 顺带加的：导入插件包（.cyplug）
+### 顺带说明：插件包机制已移除
 
-这一版还多了一个导入入口，回答你「只有导入 js、没有导入 .m/.h」的问题：
-
-- LUA 页的 QuickLoader 区多了一个按钮 **Import Plugin Bundle (.cyplug)**；
-- 选一个 zip 结构的 `.cyplug`，解压 → 校验 → **`kind: "script"` 直接进 QuickLoader 变成可用插件**；
-- **`kind: "native"` 只把 `.m/.h` 存进 `Documents/PluginBundles/<id>/` 并登记，明确标注「需重编译」**——它不会执行、也不会现场编译任何原生代码（App 里没有编译器，也不该有）。
-
-规则、字段表、拒绝清单全在 **`PLUGIN-BUNDLE-FORMAT.md`**，配套命令行工具是 `tools/cyplug/cyplug.py`（`validate` / `list` / `pack` / `pack-js`），19 条规则测试在 `tests/plugin-bundle/`。
+早先这一版加过 `.cyplug` 导入（ZIP + `bundle.json`，`kind: script|native`）。这条路已经整体删掉了：
+手机上既没有编译器，也不可能把编出来的二进制塞进 App，所以「打包源码等它自己跑」是个做不到的承诺。
+现在扩展方式只剩一种——QuickLoader 里选一个 `.js`，在 SpringBoard 里跑；需要原生 Objective-C 的
+（雪花、重力）直接编在 App 里，作为普通 tweak 出现在设置页。
 
 ---
 
@@ -156,7 +153,7 @@ respring 也会清掉雪——因为它是内存里的东西，和仓库里其�
 2. `settings_run_actions()` 里我插的那段 `sessionLost` 检查前后的顺序——如果前面的步骤结构不同，把雪那段挪到 Cylinder 之后、`enabledTweaks` 汇总之前就行，它不依赖任何布局状态；
 3. `r_msg2_main_struct_ret` 读 `scale` 的地方：`CGFloat` 不是结构体，但走这条按字节读的通道是安全的（8 字节），如果编译器抱怨，换成 `r_msg2_main_raw` + 8 字节缓冲即可。
 
-> 版本说明（二开仓库 `jxcaxtc/cyanide--2-way`）：`apply_snowflakes.py` 只复现最初那版注入（雪花 + `.cyplug`）。之后的加固定位（用 `SBIconListView` 反查主屏窗口、`-keyWindow` 兜底、最大窗口兜底、逐窗口 `[SNOW]` 日志、开启但图层不在时强制补跑）、检测更新与文档改写是直接改树的，不在脚本里；以本仓库源码和 `snowflakes-code-changes.diff` 为准。
+> 版本说明（二开仓库 `jxcaxtc/cyanide--2-way`）：`apply_snowflakes.py` 只复现最初那版雪花注入。之后的加固定位（用 `SBIconListView` 反查主屏窗口、`-keyWindow` 兜底、最大窗口兜底、逐窗口 `[SNOW]` 日志、开启但图层不在时强制补跑）、检测更新与文档改写是直接改树的，不在脚本里；以本仓库源码和 `snowflakes-code-changes.diff` 为准。
 
 ## 设置项
 

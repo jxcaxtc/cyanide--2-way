@@ -1,8 +1,8 @@
 # Cyanide 二开版 — `jxcaxtc/cyanide--2-way`
 
 这是 [kolbicz/Cyanide-terminus](https://github.com/kolbicz/Cyanide-terminus) 的个人二开（fork），
-在原版基础上只做加法：**内置雪花插件**、**`.cyplug` 插件包导入**，并把应用内的检测更新、
-仓库链接、插件编写说明全部指向本仓库。内核利用与 RemoteCall 那部分一行未改。
+在原版基础上只做加法：**内置雪花插件**（并把重力做成原生 tweak），
+只保留 QuickLoader 的 JS 插件这一种扩展方式，插件包（`.cyplug`）机制已整体移除。内核利用与 RemoteCall 那部分一行未改。
 
 上游原版说明保留在下面「上游原文」一节，设备支持列表、偏移表、限制说明都以那一节为准。
 
@@ -11,10 +11,11 @@
 | 改动 | 位置 | 说明 |
 | --- | --- | --- |
 | 内置雪花 | `Cyanide/tweaks/snowflakes.{h,m}` | 原生 `CAEmitterLayer`，主屏 + 可选锁屏，走 RemoteCall 一次性挂在 SpringBoard 窗口层上，之后由 CoreAnimation 渲染服务跑，不掉帧、不常驻线程。设置 → 插件 → 雪花调密度、大小、锁屏开关 |
-| 插件包导入 | `Cyanide/tweaks/plugin_bundle.{h,m}` | QuickLoader 页新增「Import Plugin Bundle (.cyplug)」，ZIP + `bundle.json`，规则见 [`PLUGIN-BUNDLE-FORMAT.md`](PLUGIN-BUNDLE-FORMAT.md)（R1–R12） |
+| 原生重力 | `Cyanide/tweaks/gravitylite.{h,m}` | 摇一摇/倾斜让主屏图标按真实重力下落，图标被换成快照进一个覆盖层，由 `UIDynamicAnimator` 驱动，角度跟着设备姿态实时更新 |
+| 只留 JS 插件 | `Cyanide/tweaks/QuickLoader.{h,m}` | `.cyplug` 插件包与原生插件框架已删除，扩展方式只有「选一个 .js 文件 → 在 SpringBoard 里跑」 |
 | 检测更新指向本仓库 | `Cyanide/UpdateChecker.m` | release feed 改为 `api.github.com/repos/jxcaxtc/cyanide--2-way/releases` |
 | 仓库链接 | 设置页 / 安装页 / 文档页 / 中文包 | 全部替换为 `jxcaxtc/cyanide--2-way` |
-| 应用内插件说明 | `Cyanide/installer/JSTweakDocsViewController.m` | 重写为「Write Your Own Plugins」，新增 `.cyplug` 规则页，导出文件名改为 `Cyanide Plugin Docs.md` |
+| 应用内插件说明 | `Cyanide/installer/JSTweakDocsViewController.m` | 重写为「Write Your Own Plugins」，只讲 JS：没有可侧载的包格式，也没有机内编译器 |
 
 ## 怎么编译
 
@@ -36,14 +37,17 @@
 失败时会有 `[SNOW] This build has no snowflake symbol…` / `[SNOW] window too small…` /
 `[SNOW] No Home Screen window answered; snow is on the largest window.` 之类的具体原因。
 
-## 怎么用 `.cyplug` 插件包
+## 怎么用 JS 插件（QuickLoader）
 
-「文件」App 里放一个 `.cyplug`（就是 ZIP），QuickLoader → **Import Plugin Bundle** → 选它。
-包必须：根上有 `bundle.json`；`spec` 为数字 `1`；`id` 是反向域名小写；`kind` 只能是 `script`
-或 `native`；`script` 要有 `entry`（默认 `main.js`）；`native` 只存 `.m/.h` 源码、**不在手机上编译**；
-不许符号链接、不许绝对路径、不许带 `.dylib/.deb/.ipa` 等产物；整包 ≤ 8 MiB、≤ 256 个文件。
-电脑上可以先校验/打包：`python3 tools/cyplug/cyplug.py validate <pack.cyplug>` / `pack`。
-示例在 `examples/`。
+QuickLoader → **Select .js File** → 从「文件」App 里选一个 `.js`，然后 **应用插件**。
+脚本在 SpringBoard 进程里执行，`r_class` / `r_msg2` / `r_msg2_main` / `log()` 都在，
+所以能直接改主屏。参数可以用头部注释声明：`//@param:slider|VarName|标签|默认|min-max`。
+薄一点的脚本示例见 `SNOWFLAKES.md` 与 `Cyanide/tweaks/CylinderScripts.json`。
+
+## 怎么用重力
+
+设置 → 插件 → **Gravity Lite**，打开后 Run 一次。之后摇一摇手机，主屏图标会真的掉下去、
+互相碰撞、堆在屏幕底部；转手机时重力方向也跟着转。关掉开关再 Run 一次就恢复网格。
 
 ## 许可与归属
 
@@ -592,23 +596,21 @@ RemoteCall helpers and may destabilize SpringBoard if the script is buggy.
 
 ---
 
-## This branch: built-in snowflakes + `.cyplug` plugin bundles
+## This branch: built-in snowflakes, native gravity, JS-only plugins
 
-Two additions on top of upstream, both inside `Cyanide/tweaks/`:
+Additions on top of upstream, all inside `Cyanide/tweaks/`:
 
 - **Snowflakes** — `CAEmitterLayer` snowfall on the Home Screen and the Lock Screen.
   Applied once over RemoteCall, so it costs nothing per frame. Settings → Tweaks → Snowflakes
   controls density, flake size, lock screen, and an on/off switch.
-- **`.cyplug` plugin bundles** — QuickLoader gains *Import Plugin Bundle (.cyplug)*.
-  A bundle is a ZIP with `bundle.json` at the top. `kind: "script"` bundles are usable the
-  moment they are imported; `kind: "native"` bundles only store `.m`/`.h` sources and say
-  plainly that Cyanide has to be rebuilt — the importer never executes or compiles native code.
+- **Gravity Lite** — the Home Screen icons become physics items in an overlay and fall with the
+  device's real gravity; the gravity vector follows device attitude from CoreMotion.
+- **QuickLoader is the only extension path.** The `.cyplug` bundle importer and the native-plugin
+  registry that used to live here are gone: a phone has no compiler, and a bundle that can only
+  store `.m` files it can never build is a promise the build cannot keep. A plain `.js` picked in
+  Files still runs inside SpringBoard through the same bridge.
 
-Read `SNOWFLAKES.md` (why the tweak has to be native, how to build, how to use it, what was
-verified) and `PLUGIN-BUNDLE-FORMAT.md` (field table, rules R1–R12, refusal list).
-`apply_snowflakes.py` reproduces every change from a clean upstream tree; `snowflakes-code-changes.diff`
-is the full diff. Other files: `tools/cyplug/cyplug.py` (validate / pack), `tests/plugin-bundle/`,
-`examples/*.cyplug`.
+Read `SNOWFLAKES.md` for why the snowflake tweak has to be native, how to build and what was verified.
 
 Build: `bash scripts/build_portable.sh` (same xcodebuild arguments as upstream `build.sh`,
 minus the macOS-only `PlistBuddy` and `ditto`).
