@@ -55,10 +55,11 @@ class SnowflakesTests(unittest.TestCase):
     def test_struct_and_float_arguments_only_travel_the_raw_path(self):
         # A CGRect or a CGFloat passed through r_msg2_main would land in x0-x7 and
         # read as garbage: those two setters must go through a raw helper.
-        for setter in ("setFrame:", "setEmitterPosition:", "setEmitterSize:", "setBirthRate:",
-                       "setScale:", "setLifetime:", "setVelocity:", "setYAcceleration:"):
-            self.assertNotIn('r_msg2_main(layer, "%s"' % setter, self.source)
-            self.assertNotIn('r_msg2_main(cell, "%s"' % setter, self.source)
+        for setter in ("setFrame:", "setBounds:", "setPosition:", "setOpacity:",
+                       "setContentsScale:", "setDuration:", "setRepeatCount:", "setTimeOffset:"):
+            for receiver in ("layer", "field", "flake", "mask", "anim"):
+                self.assertNotIn('r_msg2_main(%s, "%s"' % (receiver, setter), self.source,
+                                 f"{setter} carries a struct or a float")
 
     def test_nothing_is_left_running(self):
         # Snow is animated by the render server, so there is no timer and no live
@@ -73,9 +74,23 @@ class SnowflakesTests(unittest.TestCase):
         stop = self.source[self.source.index("bool snowflakes_stop_in_session"):]
         self.assertIn("snow_layer_named", stop)
 
-    def test_apply_stops_emitting_before_removing(self):
-        stop = self.source[self.source.index("bool snowflakes_stop_in_session"):]
-        self.assertLess(stop.index('"setEmitterCells:"'), stop.index('"removeFromSuperlayer"'))
+    def test_the_colour_comes_from_the_layer_not_from_a_tinted_image(self):
+        # The symbol's CGImage is an alpha mask with black pixels, and
+        # -imageWithTintColor: does not bake the colour into that CGImage: every
+        # flake drew black whatever colours were configured. The flake layer gets
+        # the colour as its background and the glyph as its mask instead.
+        self.assertNotIn("imageWithTintColor", self.source.split("snow_flake_image")[1])
+        self.assertIn('snow_set_object(flake, "setBackgroundColor:", color)', self.source)
+        self.assertIn('snow_set_object(mask, "setContents:", glyph)', self.source)
+        self.assertIn('snow_set_object(flake, "setMask:", mask)', self.source)
+
+    def test_the_flakes_hang_off_the_named_container(self):
+        # One named container per window is what Stop and "is it running" find, so
+        # the flakes have to be its children rather than loose siblings.
+        place = self.source[self.source.index("static int snow_place_flakes"):self.source.index("static uint64_t snow_layer_named")]
+        self.assertIn('snow_set_string(field, "setName:", SNOW_LAYER_NAME)', place)
+        self.assertIn('r_msg2_main(field, "addSublayer:", flake', place)
+        self.assertIn('r_msg2_main(windowLayer, "addSublayer:", field', place)
 
     def test_header_guard_and_limits(self):
         self.assertIn("#ifndef snowflakes_h", self.header)

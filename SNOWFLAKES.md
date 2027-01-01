@@ -12,12 +12,12 @@
 | 文件 | 改动 |
 | --- | --- |
 | `Cyanide/tweaks/snowflakes.h` | **新增**。入口声明和参数范围（密度 10–100、大小 40–200）。 |
-| `Cyanide/tweaks/snowflakes.m` | **新增**（448 行）。插件本体：找窗口、建 `CAEmitterLayer`、SF Symbol 取雪花、按名字找回、apply/stop/forget/is_running。 |
+| `Cyanide/tweaks/snowflakes.m` | **新增**。插件本体：找窗口、每片雪一个 `CALayer` + `CABasicAnimation` 下落、SF Symbol 只当 Alpha 蒙版、按名字找回、apply/stop/forget/is_running。 |
 | `Cyanide/SettingsViewController.h` | `SettingsSection` 加 `SectionSnowflakes`；4 个 `extern` 键。 |
 | `Cyanide/SettingsViewController.m` | 6 处：import、键常量、apply/stop/is_running 三个函数、清理表一行、实时开关分支、RUN 流水线五小步、设置页行定义 + 段标题 + 说明文字、注册默认值、SpringBoard 一次性补丁键。 |
 | `Cyanide/installer/PackageCatalog.m` | Installer 里多一个 `Snowflakes` 包（`com.darksword.snowflakes`，图标 `snowflake`，开关即装/卸）。 |
 | `Cyanide/Localization-zh-Hans.plist` | 5 条中文（雪花 / 密度 / 雪花大小 / 锁屏也下雪 / 说明段落）。只加在中文包，英文包按原样裸回退。 |
-| `tests/snowflakes/test_snowflakes.py` | **新增**。7 条静态断言（走查 `r_*` 声明、入口签名、浮点/结构体只走 raw 路径、没有常驻循环、停雪先停发射再移除、按名字找 layer）。 |
+| `tests/snowflakes/test_snowflakes.py` | **新增**。8 条静态断言（走查 `r_*` 声明、入口签名、浮点/结构体只走 raw 路径、没有常驻循环、按名字找 layer、颜色取自图层而非 tint 后的图片、雪片挂在具名容器下）。 |
 | `scripts/build_portable.sh` | **新增，可选**。不依赖 `PlistBuddy` / `ditto` / `ldid` 的构建脚本，见第三节。 |
 | `apply_snowflakes.py` | **新增**。上面所有改动的可复现脚本：逐条带锚点断言，改不到就报错退出。也是给你 review 的清单。 |
 | `snowflakes-code-changes.diff` | 4 个已有文件的统一 diff，145 行新增。 |
@@ -160,4 +160,8 @@ respring 也会清掉雪——因为它是内存里的东西，和仓库里其�
 
 ## 设置项
 
-设置 → 插件 → 雪花：开关、密度（10–100%）、雪花大小（40–200%）、**雪花颜色**（色盘自选，默认 `#BFE9FF` 冰蓝，没设置过时按白色渲染）、以及锁屏是否也下雪。颜色、密度、大小在下次 Run 生效；已经下着的雪在改色时会重建贴图并重新挂上。
+设置 → 插件 → 雪花：开关、密度（10–100%）、雪花大小（40–200%）、**雪花颜色**（色盘自选，默认 `#BFE9FF` 冰蓝，没设置过时按白色渲染）、以及锁屏是否也下雪。颜色、密度、大小在下次 Run 生效；已经下着的雪在改设置后会整组重建并按当前颜色重新挂上。
+
+颜色的实现方式：SF Symbol 的 `CGImage` 是一张 RGB 全黑、只带 Alpha 的蒙版，`-imageWithTintColor:renderingMode:` 并不会把颜色烧进这张 `CGImage`，所以无论选什么颜色，雪片都会画成黑色。现在的做法是每片雪一个 `CALayer`，`backgroundColor` 设成所选颜色（默认 `#BFE9FF` 冰蓝），字形图只作为这一层的 `-mask`：形状来自蒙版，颜色来自底色，选什么颜色就一定是什么颜色。
+
+另注：本机（iPhone15,3 / iOS 27.2.1）上 `CAEmitterLayer` 配置全对也不发射，发射器那条路径已从代码里删除，只保留普通图层 + 动画这条能出雪的路。

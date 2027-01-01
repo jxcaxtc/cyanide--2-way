@@ -7,28 +7,37 @@
 //  How it works, and why it is done this way:
 //
 //  A tweak here never draws anything itself -- it asks SpringBoard, over
-//  RemoteCall, to build objects that SpringBoard then animates. Snow is a
-//  CAEmitterLayer with one CAEmitterCell: CoreAnimation's render server moves
-//  the flakes from then on, so the whole effect costs a couple of dozen
-//  round trips once and nothing while it runs. That matters: every r_msg_main
-//  hop is ~23 RemoteCall round trips (see remote_objc.h), and a live loop that
-//  steps flakes one frame at a time would cost far more than the phone has.
+//  RemoteCall, to build objects that SpringBoard then animates. Snow is one
+//  CALayer per flake, each with a CABasicAnimation on position.y: CoreAnimation's
+//  render server moves them from then on, so the effect costs a few round trips
+//  per flake once and nothing while it runs. That matters: every r_msg_main hop
+//  is ~23 RemoteCall round trips (see remote_objc.h).
 //
-//  The flake is not drawn either. UIKit already ships one: SF Symbol
-//  "snowflake", tinted white with -imageWithTintColor:renderingMode:, and its
-//  CGImage handed to the cell. Drawing our own would mean CGContext /
-//  UIBezierPath work in SpringBoard, and every CG function that takes a struct
-//  (CGContextFillEllipseInRect, and so on) is unreachable from here: r_dlsym_call
-//  only fills x0-x7, so anything passed in FP registers (a CGRect is four
-//  doubles) cannot be passed. Struct and float arguments only survive on the
+//  This build has no working CAEmitterLayer: on iOS 27 / iPhone15,3 an emitter
+//  configured correctly (cells attached, birthRate, contents, lifetime, velocity,
+//  opacity all read back right) never drew a single flake. Plain CALayers with an
+//  animation do work, so that is what this file builds.
+//
+//  Colour comes from the layer, not from the image. The flake bitmap is SF
+//  Symbol "snowflake", whose CGImage is an alpha mask with black pixels; tinting
+//  it (-imageWithTintColor:renderingMode:) did not take effect and every flake
+//  drew black, whatever colour was configured. Instead each flake layer gets
+//  -backgroundColor of the chosen colour and the glyph as its -mask, so the mask
+//  supplies the shape and the background supplies the colour: the configured
+//  colour cannot fail to show.
+//
+//  Drawing our own flake is not the way out: every CG function that takes a
+//  struct (CGContextFillEllipseInRect, and so on) is unreachable from here --
+//  r_dlsym_call only fills x0-x7, so anything passed in FP registers (a CGRect is
+//  four doubles) cannot be passed. Struct and float arguments only survive on the
 //  r_msg2_main_raw path, which goes through NSInvocation and therefore honours
 //  the ABI. Everything below sticks to that: floats and structs go through the
 //  raw path, pointers and integers through the ordinary one.
 //
-//  Placement: the layer is added to the window's own layer, above its other
-//  sublayers, so the snow covers the icons, not just the wallpaper. A CALayer
-//  never takes part in hit-testing, so the screen stays usable while it falls.
-//  autoresizingMask keeps it the size of the window when the phone rotates.
+//  Placement: one named container layer is added to the window's own layer, above
+//  its other sublayers, so the snow covers the icons, not just the wallpaper; the
+//  flakes are its children. A CALayer never takes part in hit-testing, so the
+//  screen stays usable while the snow falls.
 //
 //  Finding it again: the layer carries a name (SNOW_LAYER_NAME). Stopping, and
 //  the "is it still running" check, look for that name in each window's
@@ -51,11 +60,8 @@
 #define SNOW_LAYER_NAME "CyanideSnowV1"
 #define SNOW_FLAKE_ANIM_NAME "CyanideSnowFall"
 #define SNOW_MAX_WINDOWS 8
-// The flake SF Symbol is rasterised at whatever size Apple ships; scale is
-// worked out from the image itself, so this is only the size we want on screen.
+// Flake size in points at 100%: 22pt reads as a snowflake on this screen.
 #define SNOW_FLAKE_POINTS 22.0
-// Flakes a second, per percent of density.
-#define SNOW_FLAKES_PER_PERCENT 0.25
 // Rotation must not leave a window-sized hole: CALayerWidthSizable | CALayerHeightSizable.
 #define SNOW_AUTORESIZE 18
 
@@ -65,7 +71,6 @@ typedef struct { double w, h; } SnowSize;          // CGSize
 
 static uint64_t g_snow_image;                      // CGImageRef, retained by us
 static double g_snow_image_width;                  // its raster width in pixels
-static char g_snow_image_color[16];                // tint the cached image was made with
 
 static SnowRect snow_window_bounds(uint64_t layer);   // -bounds as a CGRect
 static double snow_screen_scale(void);
@@ -101,13 +106,6 @@ static bool snow_set_point(uint64_t obj, const char *sel, double x, double y)
 {
     SnowPoint point = {x, y};
     r_msg2_main_raw(obj, sel, &point, sizeof(point), NULL, 0, NULL, 0, NULL, 0);
-    return r_last_main_ok();
-}
-
-static bool snow_set_size(uint64_t obj, const char *sel, double w, double h)
-{
-    SnowSize size = {w, h};
-    r_msg2_main_raw(obj, sel, &size, sizeof(size), NULL, 0, NULL, 0, NULL, 0);
     return r_last_main_ok();
 }
 
@@ -222,21 +220,15 @@ static uint64_t snow_color_from_hex(const char *hex)
                            &r, sizeof(r), &g, sizeof(g), &b, sizeof(b), &a, sizeof(a));
 }
 
-static uint64_t snow_flake_image(const char *hex, double *widthPx)
+// The symbol's CGImage, kept for the life of this app process. It is used purely
+// as an alpha mask, so its own colour does not matter and there is nothing to
+// re-render when the colour setting changes.
+static uint64_t snow_flake_image(double *widthPx)
 {
     if (widthPx) *widthPx = 0;
-    const char *wanted = (hex && *hex) ? hex : "#FFFFFF";
-    if (g_snow_image && strcmp(g_snow_image_color, wanted) == 0) {
+    if (g_snow_image) {
         if (widthPx) *widthPx = g_snow_image_width;
         return g_snow_image;
-    }
-    // A new colour means a new tinted raster: the cell and the flake layers
-    // hold the old one, so it has to be released here.
-    if (g_snow_image) {
-        r_dlsym_call(R_TIMEOUT, "CGImageRelease", g_snow_image, 0, 0, 0, 0, 0, 0, 0);
-        g_snow_image = 0;
-        g_snow_image_width = 0;
-        g_snow_image_color[0] = 0;
     }
 
     static const char *const candidates[] = { "snowflake", "cloud.snow", "wind.snow" };
@@ -252,161 +244,25 @@ static uint64_t snow_flake_image(const char *hex, double *widthPx)
         return 0;
     }
 
-    uint64_t white = snow_color_from_hex(wanted);
-    if (!r_is_objc_ptr(white)) return 0;
-    uint64_t mode = 1;    // UIImageRenderingModeAlwaysOriginal: keep the tint
-    uint64_t tinted = r_msg2_main_raw(image, "imageWithTintColor:renderingMode:",
-                                      &white, sizeof(white), &mode, sizeof(mode),
-                                      NULL, 0, NULL, 0);
-    if (!r_is_objc_ptr(tinted)) return 0;
-
-    uint64_t cgImage = r_msg2_main(tinted, "CGImage", 0, 0, 0, 0);
+    uint64_t cgImage = r_msg2_main(image, "CGImage", 0, 0, 0, 0);
     if (!cgImage) return 0;
     // -CGImage hands out a borrowed reference and the image itself is
-    // autoreleased, so keep our own: the cells outlive this call by minutes.
-    if (!r_dlsym_call(R_TIMEOUT, "CGImageRetain", cgImage, 0, 0, 0, 0, 0, 0, 0)) {
+    // autoreleased, so keep our own: the layers outlive this call by minutes.
+    if (!r_dlsym_call(R_TIMEOUT, "CGImageRetain", cgImage, 0, 0, 0, 0, 0, 0, 0, 0)) {
         printf("[SNOW] CGImageRetain failed\n");
         return 0;
     }
 
     SnowSize size = {0};
-    r_msg2_main_struct_ret(tinted, "size", &size, sizeof(size),
+    r_msg2_main_struct_ret(image, "size", &size, sizeof(size),
                            NULL, 0, NULL, 0, NULL, 0, NULL, 0);
     if (!(size.w >= 4 && size.w <= 4096)) size.w = 0;
 
     g_snow_image = cgImage;
     g_snow_image_width = size.w;
-    strncpy(g_snow_image_color, wanted, sizeof(g_snow_image_color) - 1);
-    g_snow_image_color[sizeof(g_snow_image_color) - 1] = 0;
     if (widthPx) *widthPx = size.w;
     return cgImage;
 }
-
-// ============================================================================
-// MARK: - Cell and layer
-// ============================================================================
-
-static bool snow_make_cell(uint64_t cgImage, double scale, uint64_t *outCell)
-{
-    uint64_t cell = r_msg2_main(r_class("CAEmitterCell"), "emitterCell", 0, 0, 0, 0);
-    if (!r_is_objc_ptr(cell)) {
-        printf("[SNOW] no CAEmitterCell\n");
-        return false;
-    }
-    bool ok = snow_set_object(cell, "setContents:", cgImage);
-    ok = snow_set_float(cell, "setBirthRate:", 1.0f) && ok;
-    // Long enough to cross the tallest screen, with room for the slower flakes.
-    ok = snow_set_float(cell, "setLifetime:", 14.0f) && ok;
-    ok = snow_set_float(cell, "setLifetimeRange:", 6.0f) && ok;
-    // Downward drift plus gravity: emissionLongitude 90 degrees is straight down
-    // in a layer whose y grows downwards.
-    ok = snow_set_float(cell, "setEmissionLongitude:", (float)M_PI_2) && ok;
-    ok = snow_set_float(cell, "setEmissionRange:", 0.28f) && ok;
-    ok = snow_set_float(cell, "setVelocity:", 26.0f) && ok;
-    ok = snow_set_float(cell, "setVelocityRange:", 18.0f) && ok;
-    ok = snow_set_float(cell, "setYAcceleration:", 26.0f) && ok;
-    ok = snow_set_float(cell, "setScale:", (float)scale) && ok;
-    ok = snow_set_float(cell, "setScaleRange:", (float)(scale * 0.55)) && ok;
-    ok = snow_set_double(cell, "setContentsScale:", snow_screen_scale()) && ok;
-    ok = snow_set_float(cell, "setSpin:", 0.5f) && ok;
-    ok = snow_set_float(cell, "setSpinRange:", 1.0f) && ok;
-    // Fade in and out instead of popping at the edges of the screen.
-    ok = snow_set_float(cell, "setAlphaRange:", 0.30f) && ok;
-    ok = snow_set_float(cell, "setAlphaSpeed:", -0.06f) && ok;
-    if (!ok) {
-        printf("[SNOW] the flake could not be configured\n");
-        return false;
-    }
-    *outCell = cell;
-    return true;
-}
-
-// A window's layer, turned into a snow field. `from` is an existing layer of
-// ours; it is updated in place so repeated applies do not make the snow flicker.
-static bool snow_attach(uint64_t window, long density, double scale,
-                        uint64_t cgImage, uint64_t *existing)
-{
-    uint64_t windowLayer = r_msg2_main(window, "layer", 0, 0, 0, 0);
-    if (!r_is_objc_ptr(windowLayer)) return false;
-
-    SnowRect bounds = {0};
-    r_msg2_main_struct_ret(window, "bounds", &bounds, sizeof(bounds),
-                           NULL, 0, NULL, 0, NULL, 0, NULL, 0);
-    if (!(bounds.w >= 80 && bounds.h >= 80)) {
-        printf("[SNOW] window too small: %.0fx%.0f\n", bounds.w, bounds.h);
-        return false;
-    }
-
-    const float birthRate = (float)(SNOW_FLAKES_PER_PERCENT * density);
-
-    uint64_t layer = *existing;
-    if (r_is_objc_ptr(layer)) {
-        bool ok = snow_set_float(layer, "setBirthRate:", birthRate);
-        uint64_t cells = r_msg2_main(layer, "emitterCells", 0, 0, 0, 0);
-        if (ok && r_is_objc_ptr(cells) && r_msg2_main(cells, "count", 0, 0, 0, 0) > 0) {
-            uint64_t cell = r_msg2_main(cells, "objectAtIndex:", 0, 0, 0, 0);
-            if (r_is_objc_ptr(cell)) {
-                ok = snow_set_float(cell, "setScale:", (float)scale) &&
-                     snow_set_float(cell, "setScaleRange:", (float)(scale * 0.55));
-            }
-        }
-        if (ok) return true;
-        r_msg2_main(layer, "removeFromSuperlayer", 0, 0, 0, 0);
-        *existing = 0;
-        layer = 0;
-    }
-
-    if (!cgImage) return false;
-    uint64_t cell = 0;
-    if (!snow_make_cell(cgImage, scale, &cell)) return false;
-
-    layer = r_msg2_main(r_class("CAEmitterLayer"), "layer", 0, 0, 0, 0);
-    if (!r_is_objc_ptr(layer)) {
-        printf("[SNOW] no CAEmitterLayer\n");
-        return false;
-    }
-
-    bool ok = snow_set_string(layer, "setName:", SNOW_LAYER_NAME);
-    ok = snow_set_rect(layer, "setFrame:", bounds.x, bounds.y, bounds.w, bounds.h) && ok;
-    // Line + outline is the emission mode that actually emits along the top
-    // edge. Line + surface has no area to fill, so it makes no flakes at all --
-    // a layer that is attached, configured, and completely empty.
-    ok = snow_set_string(layer, "setEmitterShape:", "line") && ok;
-    ok = snow_set_string(layer, "setEmitterMode:", "outline") && ok;
-    // A line across the top edge: emitterPosition is the centre of that line.
-    ok = snow_set_point(layer, "setEmitterPosition:", bounds.w / 2.0, -24.0) && ok;
-    ok = snow_set_size(layer, "setEmitterSize:", bounds.w * 1.2, 1.0) && ok;
-    ok = snow_set_float(layer, "setBirthRate:", birthRate) && ok;
-    r_msg2_main(layer, "setAutoresizingMask:", SNOW_AUTORESIZE, 0, 0, 0);
-    // Above everything the window owns, and explicitly showing: a layer that
-    // inherits a hidden or translucent parent is attached and still invisible.
-    snow_set_double(layer, "setZPosition:", 1000.0);
-    // -opacity is a float on CALayer, not a CGFloat. Sending it as a double
-    // hands the setter the top half of the double, which is 0.0 for 1.0 -- the
-    // layer ends up attached, configured and completely transparent.
-    snow_set_float(layer, "setOpacity:", 1.0f);
-    snow_set_double(layer, "setContentsScale:", snow_screen_scale());
-    r_msg2_main(layer, "setHidden:", 0, 0, 0, 0);
-
-    uint64_t cells = r_msg2_main(r_class("NSArray"), "arrayWithObject:", cell, 0, 0, 0);
-    ok = r_is_objc_ptr(cells) && snow_set_object(layer, "setEmitterCells:", cells) && ok;
-    if (!ok) {
-        printf("[SNOW] the snow field could not be configured\n");
-        return false;
-    }
-
-    r_msg2_main(windowLayer, "addSublayer:", layer, 0, 0, 0);
-    if (!r_last_main_ok()) {
-        printf("[SNOW] the snow field could not be added to the window\n");
-        return false;
-    }
-    *existing = layer;
-    return true;
-}
-
-// ============================================================================
-// MARK: - Finding our layer again
-// ============================================================================
 
 // A flake layer plus its fall. This is the path that has to be visible on every
 // build: a CALayer with an image draws without any help, and the animation only
@@ -419,13 +275,48 @@ static uint64_t snow_number(double value)
                            NULL, 0, NULL, 0, NULL, 0);
 }
 
-static int snow_place_flakes(uint64_t windowLayer, long density, uint64_t cgImage, double points)
+// One named container per window, holding the flakes. Naming the container is
+// what makes "is it still running" and Stop work the same way they did with the
+// emitter: the container is looked up by name, its children go with it.
+static int snow_place_flakes(uint64_t windowLayer, long density, uint64_t glyph,
+                             const char *colorHex, long sizePercent)
 {
-    if (!r_is_objc_ptr(windowLayer) || !r_is_objc_ptr(cgImage)) return 0;
-    if (!(points >= 3 && points <= 200)) points = SNOW_FLAKE_POINTS;
+    if (!r_is_objc_ptr(windowLayer) || !r_is_objc_ptr(glyph)) return 0;
 
     const SnowRect bounds = snow_window_bounds(windowLayer);
     if (!(bounds.w >= 80 && bounds.h >= 80)) return 0;
+
+    const uint64_t color = snow_color_from_hex(colorHex);
+    if (!r_is_objc_ptr(color)) return 0;
+
+    double points = SNOW_FLAKE_POINTS * (sizePercent / 100.0);
+    if (points < 4) points = 4;
+    if (points > 120) points = 120;
+
+    // An existing field is reused when the settings only changed the look, so a
+    // re-apply does not stack two snowfalls on one screen.
+    uint64_t field = snow_layer_named(windowLayer);
+    if (r_is_objc_ptr(field)) {
+        uint64_t children = r_msg2_main(field, "sublayers", 0, 0, 0, 0);
+        const uint64_t have = r_is_objc_ptr(children) ? r_msg2_main(children, "count", 0, 0, 0, 0) : 0;
+        if (have > 0) {
+            r_msg2_main(field, "removeFromSuperlayer", 0, 0, 0, 0);
+            field = 0;
+        }
+    }
+    if (!r_is_objc_ptr(field)) {
+        field = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
+        if (!r_is_objc_ptr(field)) return 0;
+        snow_set_string(field, "setName:", SNOW_LAYER_NAME);
+        snow_set_rect(field, "setFrame:", bounds.x, bounds.y, bounds.w, bounds.h);
+        // Above everything the window owns, and explicitly showing.
+        snow_set_double(field, "setZPosition:", 1000.0);
+        snow_set_float(field, "setOpacity:", 1.0f);
+        r_msg2_main(field, "setHidden:", 0, 0, 0, 0);
+        r_msg2_main(field, "setMasksToBounds:", 0, 0, 0, 0);
+        r_msg2_main(windowLayer, "addSublayer:", field, 0, 0, 0);
+        if (!r_last_main_ok()) return 0;
+    }
 
     long want = density / 2;
     if (want < 10) want = 10;
@@ -433,6 +324,7 @@ static int snow_place_flakes(uint64_t windowLayer, long density, uint64_t cgImag
 
     const uint64_t keyPosition = r_nsstr_retained("position.y");
     const uint64_t animationName = r_nsstr_retained(SNOW_FLAKE_ANIM_NAME);
+    const double screenScale = snow_screen_scale();
     int placed = 0;
     for (long i = 0; i < want; i++) {
         // Even spread with an irrational step: the flakes never line up in
@@ -442,14 +334,26 @@ static int snow_place_flakes(uint64_t windowLayer, long density, uint64_t cgImag
         const double duration = 9.0 + fmod((double)i * 0.37, 1.0) * 8.0;
         const double startY = -points * 2.0;
 
+        // The glyph is an alpha mask, so the flake's own background colour is
+        // what the snowflake is made of. Tinting the image itself does not
+        // work here: the symbol's CGImage carries black pixels, and a tinted
+        // copy of it still drew black.
         uint64_t flake = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
         if (!r_is_objc_ptr(flake)) break;
-        snow_set_object(flake, "setContents:", cgImage);
         snow_set_rect(flake, "setBounds:", 0, 0, points, points);
         snow_set_point(flake, "setPosition:", x, startY);
+        snow_set_object(flake, "setBackgroundColor:", color);
         snow_set_float(flake, "setOpacity:", (float)(0.55 + fmod((double)i * 0.29, 1.0) * 0.45));
-        snow_set_double(flake, "setContentsScale:", snow_screen_scale());
-        r_msg2_main(windowLayer, "addSublayer:", flake, 0, 0, 0);
+
+        uint64_t mask = r_msg2_main(r_class("CALayer"), "layer", 0, 0, 0, 0);
+        if (r_is_objc_ptr(mask)) {
+            snow_set_rect(mask, "setBounds:", 0, 0, points, points);
+            snow_set_point(mask, "setPosition:", points / 2.0, points / 2.0);
+            snow_set_double(mask, "setContentsScale:", screenScale);
+            snow_set_object(mask, "setContents:", glyph);
+            snow_set_object(flake, "setMask:", mask);
+        }
+        r_msg2_main(field, "addSublayer:", flake, 0, 0, 0);
 
         uint64_t anim = r_msg2_main(r_class("CABasicAnimation"), "animationWithKeyPath:",
                                     keyPosition, 0, 0, 0);
@@ -457,6 +361,9 @@ static int snow_place_flakes(uint64_t windowLayer, long density, uint64_t cgImag
             snow_set_object(anim, "setFromValue:", snow_number(startY));
             snow_set_object(anim, "setToValue:", snow_number(bounds.h + points * 2.0));
             snow_set_double(anim, "setDuration:", duration);
+            // Start already mid-fall, so the screen has snow on it immediately
+            // instead of one bare moment before the first flakes arrive.
+            snow_set_double(anim, "setTimeOffset:", fmod((double)i * 0.41, 1.0) * duration);
             snow_set_float(anim, "setRepeatCount:", 1.0e9f);
             r_msg2_main(anim, "setRemovedOnCompletion:", 0, 0, 0, 0);
             r_msg2_main(flake, "addAnimation:forKey:", anim, animationName, 0, 0);
@@ -559,27 +466,6 @@ static void snow_window_log(uint64_t window, int index, bool icons)
              snow_double_ret(window, "alpha"), bounds.w, bounds.h, icons ? 1 : 0);
 }
 
-// Read back what SpringBoard actually holds, so "attached" is never the last
-// word: a layer with no cells, or a cell with no contents, is invisible.
-static void snow_report(uint64_t layer)
-{
-    uint64_t cells = r_msg2_main(layer, "emitterCells", 0, 0, 0, 0);
-    const uint64_t count = r_is_objc_ptr(cells) ? r_msg2_main(cells, "count", 0, 0, 0, 0) : 0;
-    const SnowRect frame = snow_window_bounds(layer);
-    log_user("[SNOW] layer %.0fx%.0f superlayer=%d cells=%llu birthRate=%.2f opacity=%.2f\n",
-             frame.w, frame.h, r_is_objc_ptr(r_msg2_main(layer, "superlayer", 0, 0, 0, 0)) ? 1 : 0,
-             (unsigned long long)count, snow_float_ret(layer, "birthRate"),
-             snow_float_ret(layer, "opacity"));
-    if (count > 0) {
-        uint64_t cell = r_msg2_main(cells, "objectAtIndex:", 0, 0, 0, 0);
-        if (r_is_objc_ptr(cell))
-            log_user("[SNOW] cell contents=0x%llx birthRate=%.2f lifetime=%.1f scale=%.2f velocity=%.1f\n",
-                     (unsigned long long)r_msg2_main(cell, "contents", 0, 0, 0, 0),
-                     snow_float_ret(cell, "birthRate"), snow_float_ret(cell, "lifetime"),
-                     snow_float_ret(cell, "scale"), snow_float_ret(cell, "velocity"));
-    }
-}
-
 static double snow_window_area(uint64_t window)
 {
     if (!r_is_objc_ptr(window)) return 0;
@@ -610,19 +496,10 @@ bool snowflakes_apply_in_session(long density, long sizePercent, const char *col
     if (sizePercent < SNOWFLAKES_SIZE_MIN || sizePercent > SNOWFLAKES_SIZE_MAX)
         sizePercent = SNOWFLAKES_SIZE_DEFAULT;
 
-    double widthPx = 0;
-    uint64_t cgImage = snow_flake_image(colorHex, &widthPx);
+    uint64_t cgImage = snow_flake_image(NULL);
     if (!cgImage) {
         log_user("[SNOW] This build has no snowflake symbol, so there is no snow.\n");
         return false;
-    }
-    // Cell scale is relative to the symbol's own raster, so the size on screen
-    // is worked out from that, not guessed.
-    double scale = 0.6;
-    if (widthPx > 0) {
-        const double wanted = SNOW_FLAKE_POINTS * (sizePercent / 100.0) * snow_screen_scale();
-        const double exact = wanted / widthPx;
-        if (exact >= 0.02 && exact <= 4) scale = exact;
     }
 
     uint64_t windows[SNOW_MAX_WINDOWS];
@@ -680,14 +557,6 @@ bool snowflakes_apply_in_session(long density, long sizePercent, const char *col
         log_user("[SNOW] No visible window to draw on; using the largest one.\n");
     }
 
-    // Flake size in points, worked out from the symbol's own raster, so the
-    // plain layers and the emitter match.
-    double points = SNOW_FLAKE_POINTS;
-    if (widthPx > 0) {
-        const double exact = widthPx * scale / snow_screen_scale();
-        if (exact >= 4 && exact <= 120) points = exact;
-    }
-
     uint64_t targets[3] = { top, iconsWindow, lock };
     int covered = 0, flakes = 0;
     for (int t = 0; t < 3; t++) {
@@ -697,28 +566,22 @@ bool snowflakes_apply_in_session(long density, long sizePercent, const char *col
         for (int k = 0; k < t; k++) if (targets[k] == window) dup = true;
         if (dup) continue;
         uint64_t windowLayer = r_msg2_main(window, "layer", 0, 0, 0, 0);
-        uint64_t layer = snow_layer_named(windowLayer);
-        // The emitter first: it costs nine flakes per second and nothing per
-        // frame when it works.
-        if (snow_attach(window, density, scale, cgImage, &layer)) {
-            covered++;
-            snow_report(layer);
-        } else {
-            log_user("[SNOW] target %d refused the emitter.\n", t);
+        const int placed = snow_place_flakes(windowLayer, density, cgImage, colorHex, sizePercent);
+        if (placed == 0) {
+            log_user("[SNOW] target %d refused the snow.\n", t);
+            continue;
         }
-        // Then the flakes that cannot be invisible-but-attached: they are
-        // ordinary layers with an image, and their animation only moves them.
-        const int placed = snow_place_flakes(windowLayer, density, cgImage, points);
+        covered++;
         flakes += placed;
-        log_user("[SNOW] target %d: %d flake layer%s of %.1fpt\n", t, placed,
-                 placed == 1 ? "" : "s", points);
+        log_user("[SNOW] target %d: %d flake%s in %s of %ld%% size\n", t, placed,
+                 placed == 1 ? "" : "s", colorHex ? colorHex : "(default colour)", sizePercent);
     }
-    if (flakes == 0 && covered == 0) {
+    if (flakes == 0) {
         log_user("[SNOW] Nothing could be drawn on this build.\n");
         return false;
     }
 
-    log_user("[SNOW] Snow is falling on %d window%s, %d flake layer%s.\n", covered,
+    log_user("[SNOW] Snow is falling on %d window%s, %d flake%s.\n", covered,
              covered == 1 ? "" : "s", flakes, flakes == 1 ? "" : "s");
     return snowflakes_is_running_in_session();
 }
@@ -731,26 +594,7 @@ bool snowflakes_stop_in_session(void)
     for (int i = 0; i < count; i++) {
         uint64_t layer = snow_layer_named(r_msg2_main(windows[i], "layer", 0, 0, 0, 0));
         if (!r_is_objc_ptr(layer)) continue;
-        // Stop emitting first: a removed layer can still be held by the render
-        // server for a moment, and it would keep making flakes until it is not.
-        r_msg2_main(layer, "setEmitterCells:", 0, 0, 0, 0);
         r_msg2_main(layer, "removeFromSuperlayer", 0, 0, 0, 0);
-        // The flake layers hang directly off the window layer, not off ours.
-        uint64_t sublayers = r_msg2_main(r_msg2_main(windows[i], "layer", 0, 0, 0, 0),
-                                         "sublayers", 0, 0, 0, 0);
-        const uint64_t siblings = r_is_objc_ptr(sublayers) ? r_msg2_main(sublayers, "count", 0, 0, 0, 0) : 0;
-        // -animationForKey: takes an NSString, not a C string.
-        uint64_t animKey = r_nsstr_retained(SNOW_FLAKE_ANIM_NAME);
-        for (uint64_t k = 0; k < siblings && k < 128; k++) {
-            uint64_t sibling = r_msg2_main(sublayers, "objectAtIndex:", k, 0, 0, 0);
-            if (!r_is_objc_ptr(sibling)) continue;
-            uint64_t anim = r_is_objc_ptr(animKey) ? r_msg2_main(sibling, "animationForKey:", animKey, 0, 0, 0)
-                                                   : 0;
-            uint64_t contents = r_msg2_main(sibling, "contents", 0, 0, 0, 0);
-            if (r_is_objc_ptr(anim) || (g_snow_image && contents == g_snow_image))
-                r_msg2_main(sibling, "removeFromSuperlayer", 0, 0, 0, 0);
-        }
-        if (r_is_objc_ptr(animKey)) r_release(animKey);
         removed = true;
         if (!r_last_main_ok()) ok = false;
     }
