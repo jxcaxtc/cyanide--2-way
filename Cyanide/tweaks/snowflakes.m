@@ -350,7 +350,7 @@ static bool snow_attach(uint64_t window, long density, double scale,
     snow_set_double(layer, "setZPosition:", 1000.0);
     snow_set_double(layer, "setOpacity:", 1.0);
     snow_set_double(layer, "setContentsScale:", snow_screen_scale());
-    r_msg2_main(layer, "setHidden:", 0, 0, 0);
+    r_msg2_main(layer, "setHidden:", 0, 0, 0, 0);
 
     uint64_t cells = r_msg2_main(r_class("NSArray"), "arrayWithObject:", cell, 0, 0, 0);
     ok = r_is_objc_ptr(cells) && snow_set_object(layer, "setEmitterCells:", cells) && ok;
