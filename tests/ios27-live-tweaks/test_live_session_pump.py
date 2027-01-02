@@ -72,7 +72,7 @@ class LiveSessionPumpTests(unittest.TestCase):
         retired = body(self.avail, "NSArray<NSString *> *ios27_retired_keys(void)")
         self.assertEqual(sorted(re.findall(r"kSettings\w+", retired)), sorted(
             f"kSettings{name}Enabled" for name in (
-                "StatBar", "NSBar", "NiceBarLite", "AxonLite", "StageStrip")))
+                "StatBar", "NSBar", "NiceBarLite", "AxonLite", "GravityLite", "StageStrip")))
         self.assertIn("return [reason isEqualToString:kRetired] ||",
                       body(self.avail, "static BOOL ios27_reason_hides(NSString *reason)"))
         fn = body(self.avail, "NSString *ios27_unavailable_key(NSString *enabledKey)")
