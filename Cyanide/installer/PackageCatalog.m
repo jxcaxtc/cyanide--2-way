@@ -136,6 +136,7 @@ static const NSInteger kSecSwitcherAutoClose = SectionSwitcherAutoClose;
 static const NSInteger kSecCarrierAlias     = SectionCarrierAlias;
 static const NSInteger kSecCylinder         = SectionCylinder;
 static const NSInteger kSecCircleIcons      = SectionCircleIcons;
+static const NSInteger kSecGravityLite      = SectionGravityLite;
 
 + (NSArray<Package *> *)allPackages
 {
@@ -439,6 +440,19 @@ static const NSInteger kSecCircleIcons      = SectionCircleIcons;
                                      enabledKey:kSettingsCircleIconsEnabled
                                           isNew:YES];
         circleIcons.settingsSection = kSecCircleIcons;
+
+        Package *gravityLite = [[Package alloc] initWithIdentifier:@"com.darksword.gravitylite"
+                                             name:@"Gravity Lite"
+                                 shortDescription:@"Home Screen icons fall with real gravity"
+                                  longDescription:@"Shake or tilt the phone and the Home Screen icons drop: they bounce, collide, pile up at the bottom edge and follow the direction you hold the device. Each icon gets its own physics body, so they land independently instead of moving as one block.\n\nThe physics is applied once into SpringBoard and runs there, so the icons keep falling after you close Cyanide. Tilting the phone to steer gravity needs Cyanide open or in the background while the motion manager is running. Disable or Clean Up brings the grid back."
+                                        version:@"1.0"
+                                         author:@"Julio Verne, RemoteCall port"
+                                       category:@"SpringBoard"
+                                     symbolName:@"arrow.down.circle.fill"
+                                           kind:PackageInstallKindToggle
+                                     enabledKey:kSettingsGravityLiteEnabled
+                                          isNew:YES];
+        gravityLite.settingsSection = kSecGravityLite;
 
         Package *snowflakes = [[Package alloc] initWithIdentifier:@"com.darksword.snowflakes"
                                              name:@"Snowflakes"

@@ -44,6 +44,14 @@ BOOL ios27_live_tweaks_removed(void)
 
 // They only work while Cyanide stays open and connected to SpringBoard. jinsb
 // (https://github.com/34306/jinsb) puts such tweaks into SpringBoard instead.
+//
+// Gravity Lite is deliberately NOT on this list. Its overlay view, animator and
+// every behaviour hang off an associated object on SpringBoard's icon
+// controller, the same way the Snowflakes layer hangs off the Home Screen
+// window: once the physics is applied it keeps running in SpringBoard's own
+// run loop after Cyanide detaches, and Disable / Clean Up find it again through
+// that associated object on the next run. Only the CoreMotion steering needs
+// Cyanide alive, and the settings page says so.
 NSArray<NSString *> *ios27_retired_keys(void)
 {
     return @[
@@ -51,7 +59,6 @@ NSArray<NSString *> *ios27_retired_keys(void)
         kSettingsNSBarEnabled,
         kSettingsNiceBarLiteEnabled,
         kSettingsAxonLiteEnabled,
-        kSettingsGravityLiteEnabled,
         kSettingsStageStripEnabled,
     ];
 }

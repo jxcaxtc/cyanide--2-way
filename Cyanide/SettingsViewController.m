@@ -1349,7 +1349,12 @@ static void settings_each_springboard_cleanup_entry(void (^block)(const Settings
         // Clean Up still find the layer by name and take it off.
         { kSettingsSnowflakesEnabled, "Snowflakes", NULL, settings_stop_snowflakes_registered,
           snowflakes_forget_remote_state, settings_snowflakes_running, NO, NO },
-        { kSettingsGravityLiteEnabled, "Gravity Lite", settings_request_gravitylite_stop, settings_stop_gravitylite_registered, gravitylite_forget_remote_state, NULL, YES, YES },
+        // BOTH NO, like Snowflakes: the animator, the overlay and all of its
+        // behaviours are owned by an associated object on SpringBoard's icon
+        // controller, so the physics keeps running after Cyanide detaches and
+        // Disable / Clean Up still find it on the next run. Keeping the session
+        // pinned just to watch icons fall is what got this tweak retired.
+        { kSettingsGravityLiteEnabled, "Gravity Lite", settings_request_gravitylite_stop, settings_stop_gravitylite_registered, gravitylite_forget_remote_state, NULL, NO, NO },
         // BOTH NO: a theme is applied once and stays in SpringBoard on its own.
         { kSettingsThemerEnabled, "Themer", NULL, settings_stop_themer_registered, NULL, NULL, NO, NO },
         { kSettingsSnowBoardLiteEnabled, "SnowBoard Lite", NULL, settings_stop_themer_registered, NULL, NULL, NO, NO },
